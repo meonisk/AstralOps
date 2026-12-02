@@ -120,7 +120,7 @@ export function Connect({
           pin: string;
         }>("/devices/automatic", "POST", { mode });
         grantId.current = grant.id;
-        location.assign("/desktop/folder?" + new URLSearchParams(grant));
+        location.assign("/desktop/folder?" + new URLSearchParams({...grant, appearance: document.documentElement.dataset.appearance || "light"}));
       }
     } catch (e) {
       setError(String(e));

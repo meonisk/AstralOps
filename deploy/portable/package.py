@@ -38,6 +38,8 @@ def bundle(stage):
             "ssh-workspace":"Dockerfile sshd_config",
         }.items():
             for name in names.split():source("deploy/"+directory,name,directory+"/")
+        for name in ("appearance.css","appearance.js"):
+            source("apps/vps-tauri/launch",name,"portal/")
         with urllib.request.urlopen("https://api.github.com/meta",timeout=30) as resp:
             keys=json.load(resp)["ssh_keys"]
         add("github_hosts","".join("github.com "+key+"\n" for key in keys).encode())

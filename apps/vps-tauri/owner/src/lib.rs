@@ -164,6 +164,7 @@ fn window_kit(win: &tauri::WebviewWindow) -> Result<Kit> {
 pub fn open_owner(
     app: &tauri::AppHandle,
     id: &str,
+    appearance: Option<&str>,
     key: Option<&str>,
     auto: Option<(&str, &str, &str)>,
 ) -> Result<()> {
@@ -211,14 +212,19 @@ pub fn open_owner(
     }
     Kit::from_dir(dir)?;
     let label = format!("share-{id}");
+    let appearance = appearance.filter(|v| matches!(*v, "light" | "dark" | "system"));
     if let Some(w) = app.get_webview_window(&label) {
+        if let Some(mode) = appearance {
+            w.eval(format!("window.dispatchEvent(new CustomEvent('astralops:appearance',{{detail:{}}}))", serde_json::json!(mode))).map_err(err)?;
+        }
         w.show().map_err(err)?;
         return w.set_focus().map_err(err);
     }
     let window =
         tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("share.html".into()))
             .initialization_script(format!(
-                "window.astralopsIntegrated=true;window.astralopsCreate={};",
+                "window.astralopsIntegrated=true;window.astralopsInitialAppearance={};window.astralopsCreate={};",
+                serde_json::json!(appearance),
                 serde_json::json!(auto.map(|(mode, _, _)| mode))
             ))
             .title(format!("AstralOps · Ресурс этого ПК для {origin}"))

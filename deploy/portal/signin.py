@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sqlite3
 from contextlib import closing
+from functools import lru_cache
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -30,9 +31,23 @@ BOOT = Path("/etc/astralops-bootstrap.sha256")
 workers = asyncio.Semaphore(4)
 
 
+@lru_cache(maxsize=1)
+def appearance():
+    assets = Path(__file__).parent
+    if not (assets / "appearance.css").is_file():
+        assets = assets.parents[1] / "apps/vps-tauri/launch"
+    return ("<style>" + (assets/"appearance.css").read_text(encoding="utf-8") + "</style>"
+            + "<script>" + (assets/"appearance.js").read_text(encoding="utf-8") + "</script>")
+
+
 def page(content, status=200, headers=None):
     return web.Response(text="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вход · AstralOps</title>
-<style>*{box-sizing:border-box}body{font:16px/1.5 system-ui;background:#f5f4ef;color:#292a28;max-width:28rem;margin:10vh auto;padding:24px}h1{font-size:1.75rem}label{display:block;margin-top:12px}input,button{width:100%;padding:12px;font:inherit;border:1px solid #c4c0b7;border-radius:6px;background:#fffefa;color:#292a28}button{background:#87472f;color:white;cursor:pointer;margin-top:16px}a{color:#87472f}img{background:white;max-width:100%}code{overflow-wrap:anywhere}p[role=alert]{color:#9d362e}</style><main><h1>AstralOps</h1>""" + content + "</main></html>", content_type="text/html", status=status, headers=headers)
+""" + appearance() + """<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--rail);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{width:min(27rem,calc(100% - 24px));margin:6vh auto;padding:clamp(18px,4vw,32px);border:1px solid var(--line);border-radius:14px;background:var(--canvas)}
+h1{font-size:1.75rem;letter-spacing:-.04em;margin:12px 0}main label{display:block;margin-top:12px}main input,main button{width:100%;padding:11px;font:inherit;border:1px solid var(--line-strong);border-radius:6px;background:var(--canvas);color:var(--ink)}
+main button{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600;cursor:pointer;margin-top:16px}a{color:var(--accent)}img{background:white;max-width:100%}code{overflow-wrap:anywhere}p[role=alert]{color:var(--bad)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}header{display:flex;justify-content:flex-end;padding:12px 20px}
+</style><header><astral-appearance></astral-appearance></header><main><h1>AstralOps</h1>""" + content + "</main></html>", content_type="text/html", status=status, headers=headers)
 
 
 def form(error="", status=200, wait=0, user="admin"):

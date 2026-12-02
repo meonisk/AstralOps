@@ -108,7 +108,7 @@ export function ProjectTools({
             <button
               onClick={() =>
                 location.assign(
-                  "/desktop/folder?id=" + encodeURIComponent(info.device!),
+                  "/desktop/folder?id=" + encodeURIComponent(info.device!) + "&appearance=" + (document.documentElement.dataset.appearance || "light"),
                 )
               }
             >

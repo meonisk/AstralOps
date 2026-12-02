@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Box, Download, FileCode2, FolderClosed, History, LockKeyhole, PanelLeft, Search, Server, TerminalSquare, Waypoints } from "lucide-react";
+import { CircleHelp, LogOut, Plus, Square, X, Box, Download, FileCode2, FolderClosed, History, LockKeyhole, PanelLeft, Search, Server, TerminalSquare, Waypoints } from "lucide-react";
 import type {
   PrivateCLI,
   WorkbenchState,
@@ -11,6 +11,7 @@ import { TerminalTab } from "./components/RightPanel";
 import "./i18n";
 import "./styles.css";
 import "./vps.css";
+import "../../vps-tauri/launch/appearance.js";
 
 import { FileTree, FilePreview, type FileTab } from "./VpsExplorer";
 import { Connect } from "./VpsConnect";
@@ -160,6 +161,7 @@ function loadView(): View {
   }
 }
 function Console() {
+  const guide = useRef<HTMLDialogElement>(null);
   const [sidebar, setSidebar] = useState(() => !window.matchMedia("(max-width: 720px)").matches);
   const [sidebarWidth,setSidebarWidth] = useState(() => {
     try { return Math.min(540, Math.max(220, Number(localStorage.getItem("astralops-sidebar-width")) || 280)); }
@@ -352,17 +354,31 @@ function Console() {
   return (
     <main className="vps-console">
       <header>
-        <span>
+        <span className="app-wordmark">
           <Waypoints size={20} aria-hidden="true" /> AstralOps
         </span>
-        <button className="sidebar-toggle" aria-label="Панель проектов" aria-expanded={sidebar} aria-controls="project-navigation" onClick={() => setSidebar(v => !v)}><PanelLeft size={17} /></button>
+        <button className="sidebar-toggle" aria-label="Панель проектов" title={sidebar ? "Скрыть панель проектов" : "Показать панель проектов"} aria-expanded={sidebar} aria-controls="project-navigation" onClick={() => setSidebar(v => !v)}><PanelLeft size={17} /></button>
         <small className="server-address"><Server size={14} /> VPS · {location.hostname}</small>
+        {createElement("astral-appearance")}
+        <button className="header-icon" aria-label="Как работать в AstralOps" title="Как работать в AstralOps" onClick={()=>guide.current?.showModal()}><CircleHelp size={17}/></button>
         {hosted && (
           <form action="/logout" method="post">
-            <button>Выйти</button>
+            <button className="logout-btn" title="Выйти из панели на этом устройстве"><LogOut size={14}/>Выйти</button>
           </form>
         )}
       </header>
+      <dialog ref={guide} className="workspace-guide" aria-labelledby="guide-title" onClick={e=>{if(e.target===guide.current)guide.current?.close();}}>
+        <div className="guide-content">
+          <div className="side-heading"><h2 id="guide-title">Как работать в AstralOps</h2><button aria-label="Закрыть справку" title="Закрыть справку" onClick={()=>guide.current?.close()}><X size={17}/></button></div>
+          <dl>
+            <dt><FolderClosed size={16}/>Проекты</dt><dd>Выберите проект слева. Ctrl+K переводит фокус в поиск. Потяните границу панели, чтобы увидеть длинные имена.</dd>
+            <dt><FileCode2 size={16}/>Файлы проекта</dt><dd>Название папки раскрывает ветку, стрелка справа открывает папку отдельно. Щелчок по файлу с меткой открывает разницу. «Содержимое» показывает текущий текст.</dd>
+            <dt><History size={16}/>Изменения файлов</dt><dd>Открывает журнал всего проекта. Чтобы оставить в дереве только пути с правками, выберите «Изменённые» над деревом.</dd>
+            <dt><TerminalSquare size={16}/>Терминалы</dt><dd>Выберите агента и нажмите «Новый приватный сеанс». Кнопки с именами агентов переключают открытые сеансы. «Завершить сеанс» останавливает выбранный.</dd>
+            <dt><Box size={16}/>Файлы и окружение</dt><dd>Здесь доступны действия для ресурса проекта. У контейнера на VPS можно управлять запуском и загружать файлы, у общей папки — открыть управление на предоставляющем ПК.</dd>
+          </dl>
+        </div>
+      </dialog>
       {!token && !hosted ? (
         <p>
           Откройте консоль с компьютера командой open-ui.py с SSH-алиасом
@@ -375,7 +391,7 @@ function Console() {
               <div className="side-heading">
                 <h2>Проекты</h2>
                 <button disabled={busy} onClick={() => { setAdding(true); closeMobileSidebar(); }}>
-                  + Создать
+                  <Plus size={14}/> Создать проект
                 </button>
               </div>
               <label className="project-search">
@@ -553,11 +569,11 @@ function Console() {
                     ))}
                     {tab && (
                       <button
-                        className="stop"
+                        className="stop" title="Остановить выбранный сеанс агента"
                         disabled={busy}
                         onClick={() => void stop()}
                       >
-                        Завершить сеанс
+                        <Square size={12}/> Завершить сеанс
                       </button>
                     )}
                   </div>
@@ -594,5 +610,4 @@ function Console() {
     </main>
   );
 }
-document.documentElement.dataset.theme = "light";
 createRoot(document.getElementById("root")!).render(<Console />);

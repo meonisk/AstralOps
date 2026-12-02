@@ -111,9 +111,9 @@ fn main() {
                     if url.path()!="/desktop/folder"{return true}
                     let query:std::collections::HashMap<_,_>=url.query_pairs().into_owned().collect();
                     if let Some(id)=query.get("id").cloned(){
-                        let app=app_handle.clone();let key=query.get("key").cloned();let config=query.get("mode").cloned().zip(query.get("port").cloned()).zip(query.get("pin").cloned());
+                        let app=app_handle.clone();let appearance=query.get("appearance").cloned();let key=query.get("key").cloned();let config=query.get("mode").cloned().zip(query.get("port").cloned()).zip(query.get("pin").cloned());
                         tauri::async_runtime::spawn(async move{
-                            if let Err(error)=astralops_folder::open_owner(&app,&id,key.as_deref(),config.as_ref().map(|((m,p),k)|(m.as_str(),p.as_str(),k.as_str()))){
+                            if let Err(error)=astralops_folder::open_owner(&app,&id,appearance.as_deref(),key.as_deref(),config.as_ref().map(|((m,p),k)|(m.as_str(),p.as_str(),k.as_str()))){
                                 if let Some(w)=app.get_webview_window("main"){let _=w.eval(format!("window.dispatchEvent(new CustomEvent('astralops:folder-error',{{detail:{}}}))",serde_json::json!(error)));}
                             }
                         });

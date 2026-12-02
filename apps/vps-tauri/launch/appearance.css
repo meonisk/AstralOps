@@ -1,0 +1,49 @@
+:root {
+  color-scheme: light;
+  --canvas: #ffffff;
+  --rail: #f7f8fa;
+  --line: #e0e4ea;
+  --line-strong: #b7c0cc;
+  --ink: #18212d;
+  --muted: #526170;
+  --accent: #304fb3;
+  --primary: #2f4fb3;
+  --on-primary: #ffffff;
+  --selected: #e9effc;
+  --hover: #eff2f6;
+  --good: #17613d;
+  --bad: #a43042;
+  --added: #e3f5ea;
+  --removed: #fce9ec;
+  --range: #eaf0fb;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #15191f;
+  --rail: #1b2028;
+  --line: #333c49;
+  --line-strong: #596575;
+  --ink: #e6ebf2;
+  --muted: #abb7c7;
+  --accent: #acc3ff;
+  --primary: #acc3ff;
+  --on-primary: #102446;
+  --selected: #273853;
+  --hover: #252e39;
+  --good: #8ddfb1;
+  --bad: #ffa5b1;
+  --added: #183729;
+  --removed: #41252e;
+  --range: #263246;
+}
+astral-appearance { display: inline-flex; flex: none; }
+astral-appearance label, .vps-console astral-appearance label {
+  display: inline-flex; position: relative; align-items: center; gap: 6px;
+  color: var(--muted); font: 12px/1.3 "Segoe UI",system-ui,sans-serif;
+}
+astral-appearance select, .vps-console astral-appearance select {
+  font: inherit; margin: 0; width: auto; min-width: 0; min-height: 32px;
+  border: 1px solid var(--line); border-radius: 6px;
+  color: var(--ink); background: var(--canvas); padding: 4px 6px; cursor: pointer;
+}
+astral-appearance select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
