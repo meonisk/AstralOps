@@ -6,9 +6,30 @@ function busy(locked) {
     $(id).disabled = locked || active;
   $("stop").disabled = locked;
 }
+let watching = false;
+async function watchChanges() {
+  if (watching) return;
+  watching = true;
+  $("changes").hidden = false;
+  async function poll() {
+    try {
+      const log = await invoke("project_changes");
+      $("change-state").textContent = log.truncated ? "Показаны последние события. Часть истории пропущена." : "Наблюдение с момента открытия окна.";
+      const items = log.entries.slice().reverse().map(e => {
+        const li = document.createElement("li");
+        li.textContent = new Date(e.time).toLocaleTimeString() + " · " + e.kind + " · " + e.path;
+        return li;
+      });
+      $("change-list").replaceChildren(...items);
+    } catch (e) { $("change-state").textContent = String(e); }
+    setTimeout(poll, 1200);
+  }
+  await poll();
+}
 function render(result) {
   active = result.active;
   if (window.astralopsIntegrated && result.automatic) {
+    if (result.automatic === "folder" && !window.astralopsCreate) void watchChanges();
     $("folder-settings").style.display = "none";
     document.querySelector("h1").textContent =
       result.automatic === "vm" ? "Виртуальная машина" : "Папка проекта";

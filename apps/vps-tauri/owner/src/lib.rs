@@ -1,4 +1,5 @@
 mod automatic;
+mod changes;
 mod shared;
 use serde_json::{json, Value};
 use std::fs;
@@ -224,6 +225,15 @@ pub fn open_owner(
             .inner_size(680., 720.)
             .build()
             .map_err(err)?;
+    {
+        let app = app.clone();
+        let label = window.label().to_owned();
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                changes::closed(&app, &label)
+            }
+        });
+    }
     if auto.is_some() {
         let app = app.clone();
         let id = id.to_owned();
@@ -517,18 +527,21 @@ async fn revoke(win: tauri::WebviewWindow) -> Result<Value> {
     .map_err(err)?
 }
 pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.invoke_handler(tauri::generate_handler![
-        inspect,
-        pick_folder,
-        offer,
-        revoke,
-        return_connection,
-        existing_resources,
-        share_existing,
-        create_selected,
-        restart_managed,
-        cancel_create
-    ])
+    builder
+        .manage(changes::Monitors::default())
+        .invoke_handler(tauri::generate_handler![
+            changes::project_changes,
+            inspect,
+            pick_folder,
+            offer,
+            revoke,
+            return_connection,
+            existing_resources,
+            share_existing,
+            create_selected,
+            restart_managed,
+            cancel_create
+        ])
 }
 #[cfg(test)]
 mod tests {

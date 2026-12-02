@@ -1,6 +1,6 @@
 {
   "productName": "AstralOps VPS",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "identifier": "space.astralops.vps",
   "build": {
     "frontendDist": "launch"

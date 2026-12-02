@@ -2,7 +2,7 @@ use super::*;
 
 /// A grant owns its tunnel. The original kit owns the workspace and serializes
 /// changes to its authorized keys and service definitions.
-fn owner(kit: &Kit) -> Result<Option<Kit>> {
+pub(super) fn owner(kit: &Kit) -> Result<Option<Kit>> {
     match fs::read_to_string(kit.download.join("resource-id")) {
         Ok(id) => Ok(Some(Kit::from_dir(kit_dir(&id)?)?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
