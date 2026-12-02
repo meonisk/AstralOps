@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, Database, FileText, Folder, FolderOpen, History, Home, Link2, LoaderCircle, RotateCw, Search } from "lucide-react";
 import { request } from "./VpsProjects";
 import { ProjectHistory } from "./VpsHistory";
+import type { ChangedFile } from "./VpsChat";
 
 type Entry = { name: string; kind: "dir" | "file" | "link" | "special"; size: number };
 type Listing = { entries: Entry[]; truncated: boolean; total?: number; next_offset?: number };
@@ -33,7 +34,11 @@ function useDirectoryStatus(id: string, path: string, refresh: number, visible: 
     if (!visible) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let reading=false;
     async function read() {
+      if(reading) return;
+      reading=true;
+      clearTimeout(timer);
       if (!document.hidden) {
         try {
           const data = await request<DirectoryStatus>(url);
@@ -42,11 +47,14 @@ function useDirectoryStatus(id: string, path: string, refresh: number, visible: 
           if (active) setResult(previous => ({url, data: previous?.url === url ? previous.data : undefined, failed:true}));
         }
       }
+      reading=false;
       if (active) timer = setTimeout(read, 6000);
     }
+    function onEdit(e:Event){const ws=(e as CustomEvent).detail;if(!ws || ws===id) void read();}
+    window.addEventListener("astralops:chat-edits",onEdit);
     void read();
-    return () => {active = false; clearTimeout(timer);};
-  }, [url, refresh, visible]);
+    return () => {active = false; clearTimeout(timer);window.removeEventListener("astralops:chat-edits",onEdit);};
+  }, [id,url, refresh, visible]);
   return result?.url === url ? result : undefined;
 }
 
@@ -168,7 +176,7 @@ function Branch({id,path,selected,choose,enter,refresh,query,changesOnly,visible
     {moreChanges>0 && <li><button onClick={()=>setChangeLimit(n=>n+200)}>Показать ещё · {moreChanges}</button></li>}
   </ul>;
 }
-export function FileTree({id,selected,choose,revision,visible}:{id:string;selected:string;choose:(p:string,tab:FileTab)=>void;revision:number;visible:boolean}){
+export function FileTree({id,selected,choose,revision,visible,taskFiles,agentName,root}:{id:string;selected:string;choose:(p:string,tab:FileTab)=>void;revision:number;visible:boolean;taskFiles:ChangedFile[];agentName:string;root:string}){
   const [path,setPath]=useState(() => selected.split("/").slice(0,-1).join("/"));
   const [input,setInput]=useState("");
   const [query,setQuery]=useState("");
@@ -188,6 +196,11 @@ export function FileTree({id,selected,choose,revision,visible}:{id:string;select
   function enter(next:string){setPath(next);setInput("");setQuery("");}
   return <section className="explorer">
     <div className="side-heading"><h2>Файлы проекта</h2><button aria-label="Обновить дерево" onClick={reload}><RotateCw size={14}/></button></div>
+    {!!taskFiles.length && <div className="tree-task-files"><small>Последняя задача · {agentName}</small>
+      {taskFiles.filter(f=>f.path.startsWith(root.replace(/\/$/,"")+"/")).slice(0,8).map(f=>{
+        const path=f.path.slice(root.replace(/\/$/,"").length+1);
+        return <button key={f.path} title={path} onClick={()=>choose(path,"history")}><FileText size={13}/><span>{path}</span></button>;
+      })}</div>}
     {result?.data?.cache && <CacheSummary cache={result.data.cache}/>}
     <div className="explorer-filters" role="group" aria-label="Файлы в дереве">
       <button aria-pressed={!changesOnly} onClick={()=>setChangesOnly(false)}>Все файлы</button>

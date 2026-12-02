@@ -1,0 +1,171 @@
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { ArrowUp, Check, ChevronDown, FileDiff, LoaderCircle, MessageSquare, TerminalSquare } from "lucide-react";
+import type { PrivateCLI } from "@astralops/protocol";
+import { request } from "./VpsProjects";
+import { FilePatch } from "./VpsHistory";
+
+export const clientNames: Record<PrivateCLI,string> = { codex:"Codex", claude:"Claude Code", agy:"Antigravity" };
+export type ChangedFile = { path:string; revision:number };
+type Turn = { id:number; stamp:string; prompt:string; answer:string; status:"running"|"done"|"failed";
+  code:string; files:ChangedFile[]; more_files:boolean };
+type Page = { items:Turn[]; more:boolean };
+type Draft = {text:string; key:string};
+const emptyDraft = ():Draft => ({text:"", key:crypto.randomUUID()});
+const Markdown = lazy(()=>import("react-markdown"));
+function loadDraft(key:string):Draft {
+  try { const v=JSON.parse(sessionStorage.getItem(key) || "null");
+    if (typeof v?.text === "string" && typeof v?.key === "string") return v;
+  } catch { /* Storage is optional. */ }
+  return emptyDraft();
+}
+
+function RecordedPatch({id,file}:{id:string;file:ChangedFile}) {
+  const [open,setOpen]=useState(false);
+  const [patch,setPatch]=useState<string>();
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    if (!open || patch !== undefined) return;
+    let active=true;
+    setError("");
+    request<{patch:string}>(`/manage/${id}/changes/${file.revision}`).then(v=>{if(active)setPatch(v.patch);})
+      .catch(e=>{if(active)setError(String(e));});
+    return ()=>{active=false;};
+  },[id,file.revision,open,patch]);
+  return <div className="chat-patch">
+    <button aria-expanded={open} onClick={()=>setOpen(!open)} title={file.path}><FileDiff size={14}/>{file.path}<ChevronDown size={13}/></button>
+    {open && (patch !== undefined ? <FilePatch patch={patch} empty="Содержимое совпадает"/> :
+      <small role="status">{error || "Загрузка разницы…"}</small>)}
+  </div>;
+}
+
+const Exchange = memo(function Exchange({turn,id,name,terminal}:{turn:Turn;id:string;name:string;terminal:()=>void}) {
+  const [all,setAll]=useState(false);
+  const time=new Date(turn.stamp);
+  return <article className="chat-exchange">
+    <div className="chat-question"><span className="chat-byline">Вы <time dateTime={turn.stamp} title={time.toLocaleString("ru")}>{time.toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"})}</time></span>
+      <p>{turn.prompt}</p></div>
+    <div className="chat-answer" data-state={turn.status}><div className="chat-byline"><span className="agent-glyph"><MessageSquare size={13}/></span>{name}
+      {turn.status==="done" && <Check size={13} aria-label="Задача завершена"/>}</div>
+      {turn.status==="running" ? <div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
+        turn.status==="failed" ? <p role="alert">{turn.answer}</p> :
+        <div className="chat-markdown"><Suspense fallback={<p>{turn.answer}</p>}>
+          <Markdown skipHtml allowedElements={["p","strong","em","ul","ol","li","pre","code","blockquote","h1","h2","h3","h4","br","hr"]} unwrapDisallowed>{turn.answer}</Markdown>
+        </Suspense></div>}
+      {turn.code==="login_required" && <button className="chat-login" onClick={terminal}><TerminalSquare size={14}/> Открыть терминал для входа</button>}
+      {!!turn.files.length && <div className="chat-changes"><small>Правки в задаче · {turn.files.length}{turn.more_files?"+":""}</small>
+        {(all ? turn.files : turn.files.slice(0,4)).map(f=><RecordedPatch key={f.revision} id={id} file={f}/>)}
+        {turn.files.length>4 && <button onClick={()=>setAll(!all)}>{all?"Свернуть":"Показать ещё · "+(turn.files.length-4)}</button>}
+      </div>}
+    </div>
+  </article>;
+});
+
+export function ProjectChat({id,client,selectClient,terminal,changed}:{
+  id:string;client:PrivateCLI;selectClient:(c:PrivateCLI)=>void;terminal:()=>void;
+  changed:(files:ChangedFile[])=>void;
+}) {
+  const base=`/manage/${id}/chat/${client}`;
+  const draftKey="astralops.draft."+id+"."+client;
+  const [draft,setDraft]=useState(()=>loadDraft(draftKey));
+  const [turns,setTurns]=useState<Turn[]>([]);
+  const [more,setMore]=useState(false);
+  const [older,setOlder]=useState(false);
+  const [ready,setReady]=useState(false);
+  const [sending,setSending]=useState(false);
+  const [readError,setReadError]=useState("");
+  const [sendError,setSendError]=useState("");
+  const [refresh,setRefresh]=useState(0);
+  const scroll=useRef<HTMLDivElement>(null);
+  const atBottom=useRef(true);
+  const latest=useRef<Turn | undefined>(undefined);
+  const pending=useRef(false);
+  const alive=useRef(true);
+  const stamp=useRef("");
+  const name=clientNames[client];
+  const running=turns.at(-1)?.status==="running";
+  useEffect(()=>{alive.current=true; return ()=>{alive.current=false;};},[]);
+  useEffect(()=>{
+    try { if(draft.text) sessionStorage.setItem(draftKey,JSON.stringify(draft)); else sessionStorage.removeItem(draftKey); } catch {}
+  },[draftKey,draft]);
+  useEffect(()=>{
+    let active=true,reading=false;
+    let timer:ReturnType<typeof setTimeout>;
+    async function read(){
+      if(!active || reading || document.hidden) return;
+      clearTimeout(timer);
+      reading=true;
+      const last=latest.current;
+      const after=last ? last.id-(last.status==="running"?1:0) : 0;
+      try {
+        const page=await request<Page>(base+"?after="+after);
+        if(!active) return;
+        if(!last || page.more) setMore(page.more);
+        if(page.items.length){
+          latest.current=page.items.at(-1);
+          setTurns(prev=>!last || page.more ? page.items : [...prev.filter(t=>t.id<=after),...page.items]);
+          const files=latest.current!.files;
+          const fingerprint=latest.current!.id+"/"+(files[0]?.revision ?? 0);
+          if(fingerprint!==stamp.current){stamp.current=fingerprint;changed(files);}
+        } else if(!last) changed([]);
+        setReady(true);setReadError("");
+      }catch(e){if(active)setReadError(String(e));}
+      finally{
+        reading=false;
+        if(active)timer=setTimeout(read,latest.current?.status==="running"?1200:10000);
+      }
+    }
+    void read();
+    document.addEventListener("visibilitychange",read);
+    return ()=>{active=false;clearTimeout(timer);document.removeEventListener("visibilitychange",read);};
+  },[base,changed,refresh]);
+  useEffect(()=>{
+    if(atBottom.current && scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;
+  },[turns]);
+  async function loadOlder(){
+    if(older || !turns.length) return;
+    setOlder(true); const first=turns[0].id;
+    const height=scroll.current?.scrollHeight || 0;
+    try {
+      const page=await request<Page>(base+"?before="+first);
+      if(!alive.current) return;
+      atBottom.current=false;
+      setTurns(prev=>[...page.items.filter(t=>t.id<(prev[0]?.id ?? Infinity)),...prev]);setMore(page.more);
+      requestAnimationFrame(()=>{if(scroll.current)scroll.current.scrollTop+=scroll.current.scrollHeight-height;});
+    }catch(e){if(alive.current)setReadError(String(e));}
+    finally{if(alive.current)setOlder(false);}
+  }
+  async function submit(){
+    if(!ready || pending.current || running || !draft.text.trim()) return;
+    pending.current=true;setSending(true);setSendError("");
+    try{
+      await request(base,"POST",{request:draft.key,prompt:draft.text.trim()});
+      if(!alive.current) return;
+      setDraft(emptyDraft());atBottom.current=true;
+      setReady(false);setRefresh(r=>r+1);
+    }catch(e){if(alive.current)setSendError(String(e));}
+    finally{pending.current=false;if(alive.current)setSending(false);}
+  }
+  return <section className="project-chat" aria-label="Чат проекта">
+    <div className="chat-scroll" ref={scroll} onScroll={e=>{const el=e.currentTarget;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;}}>
+      <div className="chat-column">
+        {more && <button className="chat-older" disabled={older} onClick={()=>void loadOlder()}>Предыдущие сообщения</button>}
+        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} terminal={terminal}/>)}
+        {!turns.length && <div className="chat-empty"><span className="empty-glyph"><MessageSquare size={22}/></span>
+          <h2>{ready?"Что сделаем в проекте?":readError?"Чат недоступен":"Загружаем переписку…"}</h2>
+          {ready && <p>Поставьте задачу агенту. Его правки появятся в дереве файлов.</p>}</div>}
+      </div>
+    </div>
+    <form className="chat-composer" onSubmit={e=>{e.preventDefault();void submit();}}>
+      {(readError || sendError) && <p role="alert">{sendError || readError}</p>}
+      <textarea aria-label="Задача агенту" placeholder={`Напишите задачу для ${name}…`} value={draft.text}
+        maxLength={8000} disabled={sending} rows={2}
+        onChange={e=>setDraft({text:e.target.value,key:crypto.randomUUID()})}
+        onKeyDown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void submit();}}}/>
+      <div className="composer-bar"><label><span>Агент</span><select aria-label="Агент чата" value={client} disabled={sending}
+        onChange={e=>selectClient(e.target.value as PrivateCLI)}>{Object.entries(clientNames).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+        <small title="Enter отправляет сообщение, Shift+Enter добавляет строку">Shift+Enter · новая строка</small>
+        <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
+      </div>
+    </form>
+  </section>;
+}

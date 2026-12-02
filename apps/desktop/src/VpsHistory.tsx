@@ -6,7 +6,7 @@ type Page = { items: Entry[]; more: boolean; observer?: string };
 const names: Record<string, string> = { filesystem: "Автор неизвестен", codex: "Codex", claude: "Claude Code", agy: "Antigravity" };
 
 
-function FilePatch({patch, empty}: {patch:string; empty:string}) {
+export function FilePatch({patch, empty}: {patch:string; empty:string}) {
   const rows = useMemo(() => {
     let oldLine = 0, newLine = 0, inHunk = false;
     return patch.split("\n").map(line => {

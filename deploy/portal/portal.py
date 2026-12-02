@@ -12,6 +12,7 @@ import aiohttp
 import baseline
 import observe
 import changes
+import chat
 import devices
 import project_links
 from signin import COOKIE, signed_in, forget, login, enroll
@@ -182,6 +183,29 @@ async def history(r):
     return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
+async def conversation(r):
+    ws, _ = await workspace(r)
+    client = r.match_info["client"]
+    if r.method == "POST":
+        if r.content_length is None or r.content_length > 65536:
+            raise ValueError("Сообщение слишком большое")
+        data = await r.json()
+        if (not isinstance(data,dict) or set(data) != {"request","prompt"}
+            or not isinstance(data["request"],str) or not re.fullmatch(r"[0-9a-f-]{36}",data["request"])
+            or not isinstance(data["prompt"],str) or not 1 <= len(data["prompt"].strip()) <= 8000):
+            raise ValueError("Введите задачу длиной до 8000 символов")
+        try:
+            row = await chat.start(ws["id"],client,data["request"],data["prompt"].strip())
+        except chat.Busy as exc:
+            return web.json_response({"code":"chat_busy","message":str(exc)},status=409)
+        return web.json_response({"id":row},status=202)
+    bounds = [r.query.get(k,"0") for k in ("after","before")]
+    if not all(re.fullmatch(r"[0-9]{1,18}",n) for n in bounds):
+        raise web.HTTPBadRequest()
+    result = await asyncio.to_thread(chat.history,ws["id"],client,*map(int,bounds))
+    return web.json_response(result,headers={"Cache-Control":"no-store"})
+
+
 async def manage(r):
     workspaces = await asyncio.to_thread(projects.core, "/v1/workspaces")
     ws = next((w for w in workspaces if w["id"] == r.match_info["ws"] and w["target"] == "ssh"), None)
@@ -299,6 +323,7 @@ async def observer_context(app):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 app.cleanup_ctx.append(observer_context)
+app.cleanup_ctx.append(chat.lifecycle)
 for method, path, handler in [
     ("GET", "/login", login), ("POST", "/enroll", enroll),
     ("POST","/devices/automatic",automatic_prepare), ("POST","/devices/automatic/register",automatic_register),
@@ -311,6 +336,8 @@ for method, path, handler in [
     ("GET", "/manage/ssh-key", ssh_key),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/file-status", manage),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes", history),
+    ("GET", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}", conversation),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}", conversation),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes/{entry:[1-9][0-9]{0,17}}", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/{action:start|stop|upload|clone}", manage),

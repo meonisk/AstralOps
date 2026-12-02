@@ -55,7 +55,7 @@ id astralops-link >/dev/null 2>&1 || useradd --system --no-create-home --shell /
 usermod -aG docker astralops
 install -m 644 AstralOps-Folder.exe "$base/"
 install -m 755 caddy /usr/local/bin/caddy
-install -m 644 portal/{portal.py,projects.py,changes.py,observe.py,baseline.py,baseline.pl,project_links.py,devices.py,signin.py,appearance.css,appearance.js,sshd-link.conf,Caddyfile,limits.yaml,browse.pl} github_hosts "$base/"
+install -m 644 portal/{portal.py,projects.py,chat.py,changes.py,observe.py,baseline.py,baseline.pl,project_links.py,devices.py,signin.py,appearance.css,appearance.js,sshd-link.conf,Caddyfile,limits.yaml,browse.pl} github_hosts "$base/"
 install -m 644 portal/*.service /etc/systemd/system/
 install -d -m 700 -o astralops -g astralops "$state/.ssh/projects"
 grep -Fxq 'Include ~/.ssh/projects/*.conf' "$state/.ssh/config" || sed -i '1iInclude ~/.ssh/projects/*.conf' "$state/.ssh/config"

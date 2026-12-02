@@ -24,6 +24,8 @@ def connection(workspace):
         id INTEGER PRIMARY KEY, stamp TEXT NOT NULL, agent TEXT NOT NULL,
         path TEXT NOT NULL, kind TEXT NOT NULL, patch TEXT NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS change_file ON changes(path,id)")
+    db.execute("""CREATE TABLE IF NOT EXISTS chat_changes(
+        run TEXT NOT NULL, change_id INTEGER NOT NULL, PRIMARY KEY(run,change_id))""")
     return db
 
 
@@ -60,18 +62,25 @@ def record(workspace, agent, tool, output):
     db = connection(workspace)
     try:
         with db:
+            db.execute("BEGIN IMMEDIATE")
             stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
             kind = "create" if created else "edit"
             # Exact text patches can identify the same transition in both feeds.
             if patch.startswith("--- "):
-                updated = db.execute("""UPDATE changes SET agent=? WHERE id=(
-                    SELECT id FROM changes WHERE agent='filesystem' AND path=? AND kind=? AND patch=?
-                    AND abs((julianday(stamp)-julianday(?))*86400)<10 ORDER BY id DESC LIMIT 1)""",
-                    (agent,output["filePath"],kind,patch,stamp))
-                if updated.rowcount:
-                    return
-            db.execute("INSERT INTO changes(stamp,agent,path,kind,patch) VALUES(?,?,?,?,?)",
-                       (stamp,agent,output["filePath"],kind,patch))
+                existing = db.execute("""SELECT id FROM changes WHERE agent='filesystem' AND path=? AND kind=? AND patch=?
+                    AND abs((julianday(stamp)-julianday(?))*86400)<10 ORDER BY id DESC LIMIT 1""",
+                    (output["filePath"],kind,patch,stamp)).fetchone()
+            else:
+                existing = None
+            if existing:
+                change_id = existing[0]
+                db.execute("UPDATE changes SET agent=? WHERE id=?", (agent,change_id))
+            else:
+                change_id = db.execute("INSERT INTO changes(stamp,agent,path,kind,patch) VALUES(?,?,?,?,?)",
+                    (stamp,agent,output["filePath"],kind,patch)).lastrowid
+            run = os.getenv("ASTRALOPS_CHAT_RUN","")
+            if re.fullmatch(r"[a-f0-9]{32}",run):
+                db.execute("INSERT INTO chat_changes(run,change_id) VALUES(?,?)",(run,change_id))
     finally:
         db.close()
 

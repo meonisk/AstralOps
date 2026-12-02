@@ -1,22 +1,23 @@
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CircleHelp, LogOut, Plus, Square, X, Box, Download, FileCode2, FolderClosed, History, LockKeyhole, PanelLeft, Search, Server, TerminalSquare, Waypoints } from "lucide-react";
+import { CircleHelp, LogOut, Plus, Square, X, Box, Download, FileCode2, FolderClosed, History, LockKeyhole, MessageSquare, PanelLeft, Search, Server, TerminalSquare, Waypoints } from "lucide-react";
 import type {
   PrivateCLI,
   WorkbenchState,
   Workspace,
 } from "@astralops/protocol";
 import { createLocalCoreClient } from "./api";
-import { TerminalTab } from "./components/RightPanel";
 import "./i18n";
 import "./styles.css";
 import "./vps.css";
+import "./vps-chat.css";
 import "../../vps-tauri/launch/appearance.js";
 
 import { FileTree, FilePreview, type FileTab } from "./VpsExplorer";
 import { Connect } from "./VpsConnect";
 import { ProjectHistory } from "./VpsHistory";
 import { ProjectTools, request } from "./VpsProjects";
+import { ProjectChat, clientNames as clients, type ChangedFile } from "./VpsChat";
 
 const hosted = location.protocol === "https:";
 const token = hosted
@@ -34,12 +35,8 @@ const api = createLocalCoreClient(
   },
   hosted ? location.origin : undefined,
 );
-const clients: Record<PrivateCLI, string> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  agy: "Antigravity",
-};
 const noop = () => {};
+const TerminalTab = lazy(async () => ({default:(await import("./components/RightPanel")).TerminalTab}));
 
 function ProjectForm({
   done,
@@ -130,10 +127,9 @@ type View = {
   project: string;
   file: string;
   fileTab: FileTab;
-  pane: "terminal" | "file" | "settings" | "history";
+  pane: "chat" | "terminal" | "file" | "settings" | "history";
   terminal: string;
   client: PrivateCLI;
-  paused: boolean;
 };
 const viewKey = "astralops.lastView.v1";
 function loadView(): View {
@@ -141,10 +137,9 @@ function loadView(): View {
     project: "",
     file: "",
     fileTab: "file",
-    pane: "terminal",
+    pane: hosted ? "chat" : "terminal",
     terminal: "",
     client: "codex",
-    paused: false,
   };
   try {
     const v = JSON.parse(localStorage.getItem(viewKey) || "null");
@@ -152,10 +147,10 @@ function loadView(): View {
       !v ||
       typeof v.project !== "string" ||
       !Object.hasOwn(clients, v.client) ||
-      !["terminal", "file", "settings", "history"].includes(v.pane)
+      !["chat", "terminal", "file", "settings", "history"].includes(v.pane)
     )
       return empty;
-    return { ...empty, ...v, fileTab: v.fileTab === "history" ? "history" : "file" };
+    return { ...empty, ...v, pane: hosted ? "chat" : "terminal", fileTab: v.fileTab === "history" ? "history" : "file" };
   } catch {
     return empty;
   }
@@ -179,21 +174,25 @@ function Console() {
   }
   const [state, setState] = useState<WorkbenchState | null>(null);
   const [initial] = useState(loadView);
-  const [paused, setPaused] = useState(initial.paused);
-  const startup = useRef("");
   const [chosen, setChosen] = useState(initial.project);
   const [client, setClient] = useState<PrivateCLI>(initial.client);
   const [selectedTab, setSelectedTab] = useState(initial.terminal);
-  const [pane, setPane] = useState<"terminal" | "file" | "settings" | "history">(
+  const [pane, setPane] = useState<View["pane"]>(
     initial.pane,
   );
   const [file, setFile] = useState(initial.file);
   const [fileTab, setFileTab] = useState(initial.fileTab);
   const [revision, setRevision] = useState(0);
+  const [taskFiles,setTaskFiles] = useState<ChangedFile[]>([]);
+  const onTaskFiles = useCallback((files:ChangedFile[])=>{
+    setTaskFiles(files);
+    if(files.length) window.dispatchEvent(new CustomEvent("astralops:chat-edits",{detail: chosen}));
+  },[chosen]);
+  function chooseClient(value:PrivateCLI) { setTaskFiles([]);setClient(value); }
   const remembered = useRef(
     new Map<
       string,
-      { file: string; fileTab: FileTab; pane: typeof pane; terminal: string; paused: boolean }
+      { file: string; fileTab: FileTab; pane: typeof pane; terminal: string }
     >(),
   );
   function selectProject(id: string) {
@@ -204,14 +203,13 @@ function Console() {
         fileTab,
         pane,
         terminal: tab?.terminal_id || "",
-        paused,
       });
     const previous = remembered.current.get(id);
-    setPaused(previous?.paused || false);
+    setTaskFiles([]);
     setChosen(id);
     setFile(previous?.file || "");
     setFileTab(previous?.fileTab || "file");
-    setPane(previous?.pane || "terminal");
+    setPane(hosted ? "chat" : "terminal");
     setSelectedTab(previous?.terminal || "");
     setError("");
     setAdding(false);
@@ -243,24 +241,31 @@ function Console() {
   useEffect(() => {
     if (!token && !hosted) return;
     let live = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout>, reading=false, previous="";
     async function refresh() {
+      if(reading || document.hidden) return;
+      clearTimeout(timer);
+      reading=true;
       try {
         const snapshot = await api.workbench();
         if (live) {
-          setState(snapshot);
+          const serialized=JSON.stringify(snapshot);
+          if(previous!==serialized) {previous=serialized;setState(snapshot);}
           setSyncError("");
         }
       } catch (err) {
         if (live) setSyncError(String(err));
       } finally {
-        if (live) timer = setTimeout(refresh, 3000);
+        reading=false;
+        if (live) timer = setTimeout(refresh, 5000);
       }
     }
     void refresh();
+    document.addEventListener("visibilitychange",refresh);
     return () => {
       live = false;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange",refresh);
     };
   }, []);
   const projects = Object.values(state?.workspaces || {}).filter(
@@ -288,26 +293,13 @@ function Console() {
       pane,
       terminal: tab?.terminal_id || "",
       client,
-      paused,
     };
     try {
       localStorage.setItem(viewKey, JSON.stringify(value));
     } catch {
       /* private storage unavailable */
     }
-  }, [project?.id, file, fileTab, pane, tab?.terminal_id, client, paused]);
-  useEffect(() => {
-    if (!project || !hosted || startup.current === project.id) return;
-    startup.current = project.id;
-    if (chosen && chosen !== project.id) {
-      setFile("");
-      setPane("terminal");
-      setSelectedTab("");
-      return;
-    }
-    if (pane !== "terminal" || paused || tab) return;
-    void launch(true);
-  }, [project?.id]);
+  }, [project?.id, file, fileTab, pane, tab?.terminal_id, client]);
   const [operation, setOperation] = useState("");
   async function launch(resume = false) {
     if (!project || busy) return;
@@ -325,7 +317,6 @@ function Console() {
             "POST",
           )
         : await api.terminal.createWorkspaceTerminal(project.id, client);
-      setPaused(false);
       setSelectedTab(result.terminal_id);
       setPane("terminal");
       setState(await api.workbench());
@@ -342,7 +333,6 @@ function Console() {
     setError("");
     try {
       await api.terminal.closeWorkspaceTerminal(project.id, tab.terminal_id);
-      setPaused(tabs.length === 1);
       setState(await api.workbench());
     } catch (err) {
       setError(String(err));
@@ -373,6 +363,7 @@ function Console() {
           <dl>
             <dt><FolderClosed size={16}/>Проекты</dt><dd>Выберите проект слева. Ctrl+K переводит фокус в поиск. Потяните границу панели, чтобы увидеть длинные имена.</dd>
             <dt><FileCode2 size={16}/>Файлы проекта</dt><dd>Название папки раскрывает ветку, стрелка справа открывает папку отдельно. Щелчок по файлу с меткой открывает разницу. «Содержимое» показывает текущий текст.</dd>
+            <dt><MessageSquare size={16}/>Чат</dt><dd>Выберите агента под полем задачи. Enter отправляет сообщение, Shift+Enter добавляет строку. Нажмите имя файла под ответом, чтобы увидеть правку этой задачи.</dd>
             <dt><History size={16}/>Изменения файлов</dt><dd>Открывает журнал всего проекта. Чтобы оставить в дереве только пути с правками, выберите «Изменённые» над деревом.</dd>
             <dt><TerminalSquare size={16}/>Терминалы</dt><dd>Выберите агента и нажмите «Новый приватный сеанс». Кнопки с именами агентов переключают открытые сеансы. «Завершить сеанс» останавливает выбранный.</dd>
             <dt><Box size={16}/>Файлы и окружение</dt><dd>Здесь доступны действия для ресурса проекта. У контейнера на VPS можно управлять запуском и загружать файлы, у общей папки — открыть управление на предоставляющем ПК.</dd>
@@ -420,7 +411,7 @@ function Console() {
                       <span className="project-row-name"><FolderClosed size={15} />{ws.name}</span>
                       <small>
                         {source(ws)} ·{" "}
-                        {count ? count + " сеанс." : "Нет сеансов"}
+                        {count ? "Терминалов · " + count : "Без терминалов"}
                       </small>
                     </button>
                   );
@@ -431,6 +422,9 @@ function Console() {
                   key={project.id}
                   id={project.id}
                   revision={revision}
+                  taskFiles={taskFiles}
+                  agentName={clients[client]}
+                  root={(project as Workspace & {root?:string}).root || "/workspace"}
                   selected={pane === "file" ? file : ""}
                   visible={sidebar}
                   choose={(p, tab) => {
@@ -454,10 +448,11 @@ function Console() {
               onKeyDown={e=>{if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
                 e.preventDefault();resizeSidebar(sidebarWidth+(e.key==="ArrowLeft"?-16:16));
               }}}/>}
-            <article className="project-main">
+            <article className="project-main" data-pane={adding?"setup":pane}>
               {project && !adding && (
                 <div className="project-title">
                   <div><h1>{project.name}</h1><small>Окружение · {source(project)}</small></div>
+                  {hosted && <button className="open-terminal" disabled={busy} aria-pressed={pane==="terminal"} onClick={()=>{setPane("terminal");void launch(true);}}><TerminalSquare size={15}/> Открыть терминал</button>}
                 </div>
               )}
               {adding && (
@@ -480,12 +475,13 @@ function Console() {
               {!adding && project && (
                 <>
                   <nav className="view-tabs" aria-label="Раздел проекта">
-                    <button
+                    {hosted && <button aria-pressed={pane==="chat"} onClick={()=>setPane("chat")}><MessageSquare size={15}/> Чат</button>}
+                    {!hosted && <button
                       aria-pressed={pane === "terminal"}
                       onClick={() => setPane("terminal")}
                     >
                       <TerminalSquare size={15} /> Терминалы · {tabs.length}
-                    </button>
+                    </button>}
                     {hosted && <button aria-pressed={pane === "history"} onClick={() => setPane("history")}><History size={15} /> Изменения файлов</button>}
                     {file && (
                       <button
@@ -504,6 +500,8 @@ function Console() {
                       </button>
                     )}
                   </nav>
+                  {pane==="chat" && hosted && <ProjectChat key={project.id+":"+client} id={project.id} client={client} selectClient={chooseClient}
+                    changed={onTaskFiles} terminal={()=>{setPane("terminal");void launch(true);}}/>}
                   {pane === "history" && <ProjectHistory key={project.id} id={project.id} />}
                   {pane === "settings" && (
                     <ProjectTools
@@ -529,7 +527,7 @@ function Console() {
                         <select
                           value={client}
                           onChange={(e) =>
-                            setClient(e.target.value as PrivateCLI)
+                            chooseClient(e.target.value as PrivateCLI)
                           }
                           disabled={busy}
                         >
@@ -579,7 +577,7 @@ function Console() {
                   </div>
                   <div className="terminal-body">
                     {tab && project ? (
-                      <TerminalTab
+                      <Suspense fallback={<p role="status">Загрузка терминала…</p>}><TerminalTab
                         key={tab.terminal_id}
                         active
                         api={api}
@@ -587,7 +585,7 @@ function Console() {
                         terminalId={tab.terminal_id}
                         onReady={noop}
                         onTitleChange={noop}
-                      />
+                      /></Suspense>
                     ) : (
                       <p>
                         У этого проекта пока нет открытого терминала. Выберите

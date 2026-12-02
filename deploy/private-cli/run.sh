@@ -48,9 +48,14 @@ done
 tty=()
 if [[ -t 0 && -t 1 ]]; then tty=(-t); fi
 client_mount=()
+entrypoint=$client
 case "$client" in
   agy)
     mkdir -p "$profile/.gemini/config"
+    if [[ -n ${ASTRALOPS_CHAT_RUN:-} ]]; then
+      entrypoint=sh
+      args=(-c 'exec agy --disable-slash-commands --print="$(cat)"')
+    fi
     client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/profile/.gemini/config/mcp_config.json,readonly") ;;
   claude)
     client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/work/.mcp.json,readonly") ;;
@@ -64,4 +69,4 @@ docker run "${service_label[@]}" "${container_name[@]}" --rm -i "${tty[@]}" --us
   --mount "type=bind,src=$profile,dst=/profile" --env HOME=/profile \
   --mount "type=bind,src=$bridge,dst=/bridge,readonly" \
   "${client_mount[@]}" \
-  --entrypoint "$client" "${ASTRALOPS_CLI_IMAGE:-astralops-private-cli}" "${args[@]}" "$@"
+  --entrypoint "$entrypoint" "${ASTRALOPS_CLI_IMAGE:-astralops-private-cli}" "${args[@]}" "$@"
