@@ -26,6 +26,10 @@ cat > "$bridge/mcp.json" <<'JSON'
 {"mcpServers":{"astralops_remote":{"command":"socat","args":["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]}}}
 JSON
 # The accepted connection is bound to the workspace chosen by the operator.
+recorder="$(dirname "$(realpath "$0")")/changes.py"
+if [[ -f $recorder ]]; then
+  export ASTRALOPS_CHANGE_RECORDER="$recorder" ASTRALOPS_PRIVATE_CLIENT="$client"
+fi
 "$ASTRALOPS_HELPER" workspace-mcp-listen "$ASTRALOPS_WORKSPACE_ID" "$bridge/mcp.sock" &
 broker=$!
 cleanup() {

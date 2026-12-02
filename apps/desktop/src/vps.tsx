@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { History, LockKeyhole, Search, TerminalSquare } from "lucide-react";
+import { Box, Download, FileCode2, FolderClosed, History, LockKeyhole, PanelLeft, Search, Server, TerminalSquare, Waypoints } from "lucide-react";
 import type {
   PrivateCLI,
   WorkbenchState,
@@ -14,6 +14,7 @@ import "./vps.css";
 
 import { FileTree, FilePreview } from "./VpsExplorer";
 import { Connect } from "./VpsConnect";
+import { ProjectHistory } from "./VpsHistory";
 import { ProjectTools, request } from "./VpsProjects";
 
 const hosted = location.protocol === "https:";
@@ -127,7 +128,7 @@ function source(ws: Workspace) {
 type View = {
   project: string;
   file: string;
-  pane: "terminal" | "file" | "settings";
+  pane: "terminal" | "file" | "settings" | "history";
   terminal: string;
   client: PrivateCLI;
   paused: boolean;
@@ -148,7 +149,7 @@ function loadView(): View {
       !v ||
       typeof v.project !== "string" ||
       !Object.hasOwn(clients, v.client) ||
-      !["terminal", "file", "settings"].includes(v.pane)
+      !["terminal", "file", "settings", "history"].includes(v.pane)
     )
       return empty;
     return { ...empty, ...v };
@@ -157,6 +158,10 @@ function loadView(): View {
   }
 }
 function Console() {
+  const [sidebar, setSidebar] = useState(() => !window.matchMedia("(max-width: 720px)").matches);
+  function closeMobileSidebar() {
+    if (window.matchMedia("(max-width: 720px)").matches) setSidebar(false);
+  }
   const [state, setState] = useState<WorkbenchState | null>(null);
   const [initial] = useState(loadView);
   const [paused, setPaused] = useState(initial.paused);
@@ -164,7 +169,7 @@ function Console() {
   const [chosen, setChosen] = useState(initial.project);
   const [client, setClient] = useState<PrivateCLI>(initial.client);
   const [selectedTab, setSelectedTab] = useState(initial.terminal);
-  const [pane, setPane] = useState<"terminal" | "file" | "settings">(
+  const [pane, setPane] = useState<"terminal" | "file" | "settings" | "history">(
     initial.pane,
   );
   const [file, setFile] = useState(initial.file);
@@ -176,6 +181,7 @@ function Console() {
     >(),
   );
   function selectProject(id: string) {
+    closeMobileSidebar();
     if (project)
       remembered.current.set(project.id, {
         file,
@@ -198,7 +204,8 @@ function Console() {
     function focusSearch(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        search.current?.focus();
+        setSidebar(true);
+        requestAnimationFrame(() => search.current?.focus());
       }
     }
     function ownerError(event: Event) {
@@ -324,27 +331,15 @@ function Console() {
       setBusy(false);
     }
   }
-  async function showChanges(id: string) {
-    setError("");
-    setBusy(true);
-    try {
-      const info = await request<{ device?: string }>("/manage/" + encodeURIComponent(id));
-      if (!info.device || !/^pc-[0-9a-f]{24}$/.test(info.device)) throw Error("Нет подключения к папке проекта.");
-      location.assign("/desktop/folder?id=" + encodeURIComponent(info.device));
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
   const Form = hosted ? Connect : ProjectForm;
   return (
     <main className="vps-console">
       <header>
         <span>
-          <TerminalSquare size={22} /> AstralOps
+          <Waypoints size={20} aria-hidden="true" /> AstralOps
         </span>
-        <small>VPS · {location.hostname}</small>
+        <button className="sidebar-toggle" aria-label="Панель проектов" aria-expanded={sidebar} aria-controls="project-navigation" onClick={() => setSidebar(v => !v)}><PanelLeft size={17} /></button>
+        <small className="server-address"><Server size={14} /> VPS · {location.hostname}</small>
         {hosted && (
           <form action="/logout" method="post">
             <button>Выйти</button>
@@ -358,11 +353,11 @@ function Console() {
         </p>
       ) : (
         <>
-          <div className="workbench-grid">
-            <aside className="project-sidebar">
+          <div className="workbench-grid" data-sidebar={sidebar}>
+            <aside id="project-navigation" className="project-sidebar" hidden={!sidebar}>
               <div className="side-heading">
                 <h2>Проекты</h2>
-                <button disabled={busy} onClick={() => setAdding(true)}>
+                <button disabled={busy} onClick={() => { setAdding(true); closeMobileSidebar(); }}>
                   + Создать
                 </button>
               </div>
@@ -389,7 +384,7 @@ function Console() {
                       aria-current={project?.id === ws.id ? "page" : undefined}
                       onClick={() => selectProject(ws.id)}
                     >
-                      <span>{ws.name}</span>
+                      <span className="project-row-name"><FolderClosed size={15} />{ws.name}</span>
                       <small>
                         {source(ws)} ·{" "}
                         {count ? count + " сеанс." : "Нет сеансов"}
@@ -405,6 +400,7 @@ function Console() {
                   revision={revision}
                   selected={pane === "file" ? file : ""}
                   choose={(p) => {
+                    closeMobileSidebar();
                     setFile(p);
                     setPane("file");
                     setAdding(false);
@@ -412,17 +408,13 @@ function Console() {
                 />
               )}
               {hosted && (
-                <a href="/download/windows">Скачать клиент для другого ПК</a>
+                <a href="/download/windows"><Download size={14} /> Скачать клиент для другого ПК</a>
               )}
             </aside>
             <article className="project-main">
               {project && !adding && (
                 <div className="project-title">
                   <div><h1>{project.name}</h1><small>Окружение · {source(project)}</small></div>
-                  {hosted && (window as Window & { astralopsDesktop?: boolean }).astralopsDesktop &&
-                    (project as Workspace & { resource_mode?: string }).resource_mode === "folder" && (
-                      <button disabled={busy} onClick={() => void showChanges(project.id)}><History size={16} />Изменения файлов</button>
-                    )}
                 </div>
               )}
               {adding && (
@@ -449,14 +441,15 @@ function Console() {
                       aria-pressed={pane === "terminal"}
                       onClick={() => setPane("terminal")}
                     >
-                      Терминалы · {tabs.length}
+                      <TerminalSquare size={15} /> Терминалы · {tabs.length}
                     </button>
+                    {hosted && <button aria-pressed={pane === "history"} onClick={() => setPane("history")}><History size={15} /> Изменения файлов</button>}
                     {file && (
                       <button
                         aria-pressed={pane === "file"}
                         onClick={() => setPane("file")}
                       >
-                        Файл · {file.split("/").pop()}
+                        <FileCode2 size={15} /> Файл · {file.split("/").pop()}
                       </button>
                     )}
                     {hosted && (
@@ -464,10 +457,11 @@ function Console() {
                         aria-pressed={pane === "settings"}
                         onClick={() => setPane("settings")}
                       >
-                        Файлы и окружение
+                        <Box size={15} /> Файлы и окружение
                       </button>
                     )}
                   </nav>
+                  {pane === "history" && <ProjectHistory key={project.id} id={project.id} />}
                   {pane === "settings" && (
                     <ProjectTools
                       key={project.id}
@@ -570,4 +564,5 @@ function Console() {
     </main>
   );
 }
+document.documentElement.dataset.theme = "light";
 createRoot(document.getElementById("root")!).render(<Console />);

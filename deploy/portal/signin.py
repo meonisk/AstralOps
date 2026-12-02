@@ -32,7 +32,7 @@ workers = asyncio.Semaphore(4)
 
 def page(content, status=200, headers=None):
     return web.Response(text="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вход · AstralOps</title>
-<style>*{box-sizing:border-box}body{font:16px/1.5 system-ui;background:#101719;color:#edf5f2;max-width:28rem;margin:10vh auto;padding:24px}h1{font-size:1.75rem}label{display:block;margin-top:12px}input,button{width:100%;padding:12px;font:inherit;border:1px solid #536a64;border-radius:6px;background:#1a2828;color:white}button{background:#9eeace;color:#10271f;cursor:pointer;margin-top:16px}a{color:#9eeace}img{background:white;max-width:100%}code{overflow-wrap:anywhere}p[role=alert]{color:#ffb6a7}</style><main><h1>AstralOps</h1>""" + content + "</main></html>", content_type="text/html", status=status, headers=headers)
+<style>*{box-sizing:border-box}body{font:16px/1.5 system-ui;background:#f5f4ef;color:#292a28;max-width:28rem;margin:10vh auto;padding:24px}h1{font-size:1.75rem}label{display:block;margin-top:12px}input,button{width:100%;padding:12px;font:inherit;border:1px solid #c4c0b7;border-radius:6px;background:#fffefa;color:#292a28}button{background:#87472f;color:white;cursor:pointer;margin-top:16px}a{color:#87472f}img{background:white;max-width:100%}code{overflow-wrap:anywhere}p[role=alert]{color:#9d362e}</style><main><h1>AstralOps</h1>""" + content + "</main></html>", content_type="text/html", status=status, headers=headers)
 
 
 def form(error="", status=200, wait=0, user="admin"):

@@ -1,8 +1,17 @@
 .vps-console {
+  --canvas: #fffefa;
+  --rail: #f5f4ef;
+  --line: #e2dfd7;
+  --line-strong: #c4c0b7;
+  --ink: #292a28;
+  --muted: #65665e;
+  --accent: #87472f;
+  --selected: #ebe6de;
+  color-scheme: light;
   min-height: 100dvh;
   padding: 24px clamp(16px, 4vw, 64px);
-  background: #101719;
-  color: #e4ebeb;
+  background: var(--canvas);
+  color: var(--ink);
   font:
     15px/1.45 system-ui,
     sans-serif;
@@ -18,14 +27,14 @@
 }
 .vps-console header {
   padding-bottom: 18px;
-  border-bottom: 1px solid #364344;
+  border-bottom: 1px solid var(--line);
 }
 .vps-console header span {
   font-size: 22px;
   font-weight: 650;
 }
 .vps-console header small {
-  color: #8dbbb5;
+  color: var(--muted);
   font: 13px monospace;
 }
 .console-controls {
@@ -37,15 +46,15 @@
   display: grid;
   gap: 5px;
   font-size: 13px;
-  color: #bbcbca;
+  color: var(--muted);
 }
 .vps-console select,
 .vps-console input,
 .vps-console button {
-  border: 1px solid #526362;
+  border: 1px solid var(--line-strong);
   border-radius: 5px;
-  background: #1b282a;
-  color: #f0f5f4;
+  background: var(--canvas);
+  color: var(--ink);
   padding: 8px 12px;
   min-height: 38px;
 }
@@ -61,16 +70,16 @@
 }
 .vps-console button:focus-visible,
 .vps-console select:focus-visible {
-  outline: 2px solid #90e7cb;
+  outline: 2px solid var(--accent);
 }
 .vps-console .launch,
 .console-tabs button[aria-pressed="true"] {
-  background: #9eeace;
-  color: #10271f;
-  border-color: #9eeace;
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
 }
 .console-terminal {
-  border: 1px solid #364344;
+  border: 1px solid var(--line);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -78,19 +87,19 @@
   padding: 10px 14px;
   min-height: 48px;
   flex-wrap: wrap;
-  background: #1a2426;
+  background: var(--rail);
 }
 .console-tabs .stop {
   margin-left: auto;
 }
 .terminal-body {
   height: clamp(320px, 64dvh, 900px);
-  background: #121719;
+  background: var(--canvas);
 }
 .terminal-body > p,
 .vps-console > p {
   padding: 24px;
-  color: #c1cece;
+  color: var(--muted);
 }
 .project-form {
   display: flex;
@@ -104,10 +113,10 @@
   font-size: 18px;
 }
 .vps-console [role="alert"] {
-  color: #ffb6a7;
+  color: #9d362e;
 }
 .project-tools {
-  border-top: 1px solid #364344;
+  border-top: 1px solid var(--line);
   padding: 16px 0 24px;
 }
 .project-tools h2 {
@@ -122,21 +131,21 @@
   flex-wrap: wrap;
 }
 .tools-head small {
-  color: #9eeace;
+  color: var(--accent);
 }
 .drop-area {
   justify-content: space-between;
-  border: 1px dashed #647f77;
+  border: 1px dashed var(--line-strong);
   border-radius: 6px;
   padding: 16px;
   margin: 14px 0;
 }
 .drop-area small {
   display: block;
-  color: #abc0bb;
+  color: var(--muted);
 }
 .drop-area[data-drag="true"] {
-  background: #28443b;
+  background: var(--selected);
 }
 .project-tools details {
   padding: 7px 0;
@@ -171,7 +180,7 @@
   min-height: 80vh;
 }
 .project-sidebar {
-  border-right: 1px solid #364344;
+  border-right: 1px solid var(--line);
   padding: 18px 16px 24px 0;
   min-width: 0;
 }
@@ -203,14 +212,14 @@
   border: 1px solid transparent;
 }
 .project-sidebar nav button[aria-current="page"] {
-  background: #223530;
-  border-left: 3px solid #9eeace;
+  background: var(--selected);
+  border-left: 3px solid var(--accent);
 }
 .project-sidebar small,
 .project-title small,
 .connect-form small,
 .preview small {
-  color: #a1b4af;
+  color: var(--muted);
 }
 .project-title h1 {
   font-size: clamp(23px, 3vw, 34px);
@@ -220,7 +229,7 @@
 }
 .project-sidebar a,
 .download {
-  color: #a6e8d0;
+  color: var(--accent);
 }
 .project-sidebar > a {
   display: block;
@@ -228,7 +237,7 @@
   font-size: 13px;
 }
 .explorer {
-  border-top: 1px solid #364344;
+  border-top: 1px solid var(--line);
   padding-top: 16px;
   max-height: 53vh;
   overflow: auto;
@@ -240,7 +249,7 @@
 }
 .file-branch .file-branch {
   padding-left: 12px;
-  border-left: 1px solid #344643;
+  border-left: 1px solid var(--line);
   margin-left: 9px;
 }
 .file-branch .file-entry {
@@ -260,13 +269,13 @@
 }
 .file-entry[aria-current="true"],
 .file-entry:hover {
-  background: #263b34;
+  background: var(--selected);
 }
 .view-tabs {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  border-bottom: 1px solid #364344;
+  border-bottom: 1px solid var(--line);
   padding-bottom: 8px;
 }
 .view-tabs button {
@@ -275,8 +284,8 @@
   border-color: transparent;
 }
 .view-tabs button[aria-pressed="true"] {
-  border-bottom-color: #9eeace;
-  color: #b6f3d9;
+  border-bottom-color: var(--accent);
+  color: var(--accent);
 }
 .console-tabs button[aria-pressed="true"] {
   font-weight: 600;
@@ -299,14 +308,14 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  border: 1px solid #435552;
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 12px;
   margin: 5px 0;
 }
 .connect-form .mode-choice:has(:checked) {
-  border-color: #9eeace;
-  background: #20332d;
+  border-color: var(--accent);
+  background: var(--selected);
 }
 .mode-choice input {
   width: auto;
@@ -331,7 +340,7 @@
   font:
     14px/1.6 Consolas,
     monospace;
-  background: #0d1414;
+  background: var(--rail);
   padding: 16px;
 }
 .console-controls {
@@ -346,7 +355,7 @@
   }
   .project-sidebar {
     border: 0;
-    border-bottom: 1px solid #364344;
+    border-bottom: 1px solid var(--line);
     padding: 12px 0;
   }
   .project-sidebar nav {
@@ -381,8 +390,8 @@
   font-size: 16px;
 }
 .resource-pick:hover:enabled {
-  border-color: #9eeace;
-  background: #20332d;
+  border-color: var(--accent);
+  background: var(--selected);
 }
 
 .vps-console .project-search {
@@ -391,9 +400,9 @@
   gap: 8px;
   margin-top: 16px;
   padding: 0 10px;
-  border: 1px solid #495a5f;
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: #162024;
+  background: var(--canvas);
 }
 .project-search input[type="search"] {
   flex: 1;
@@ -402,8 +411,8 @@
   border: 0;
   background: transparent;
 }
-.project-search kbd { color: #a7b9b7; white-space: nowrap; }
-.project-search:focus-within { outline: 2px solid #90e7cb; }
+.project-search kbd { color: var(--muted); white-space: nowrap; }
+.project-search:focus-within { outline: 2px solid var(--accent); }
 .project-title {
   display: flex;
   align-items: center;
@@ -414,4 +423,59 @@
 }
 .project-title h1 { margin: 0 0 5px; letter-spacing: -.025em; }
 .project-title button { display: inline-flex; align-items: center; gap: 8px; }
-.project-sidebar nav button:hover { background-color: #20302f; }
+.project-sidebar nav button:hover { background-color: var(--selected); }
+
+.change-history h2 { margin: 20px 0 4px; font-size: 19px; }
+.change-history > p, .history-grid small { color: var(--muted); }
+.history-grid { display: grid; grid-template-columns: minmax(180px, 30%) minmax(0, 1fr); margin: 16px 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.history-grid nav { max-height: 65vh; overflow-y: auto; }
+.history-grid nav button { width: 100%; display: grid; gap: 5px; text-align: left; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
+.history-grid button[aria-current] { background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+.history-grid article { min-width: 0; padding: 14px; background: var(--canvas); }
+.history-grid h3 { margin: 0 0 4px; font-size: 15px; }
+.history-grid pre { overflow: auto; max-height: 58vh; margin-bottom: 0; font: 13px/1.6 Consolas, monospace; tab-size: 4; }
+.diff-add { color: #185338; background: #e6f4eb; }
+.diff-del { color: #933b38; background: #fcebea; }
+.diff-range { color: #4c6285; }
+@media (max-width: 850px) { .history-grid { grid-template-columns: 1fr; } .history-grid nav { max-height: 160px; } }
+
+.vps-console { max-width: none; padding: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+.vps-console header { height: 54px; padding: 0 20px; gap: 16px; background: var(--rail); }
+.vps-console header span { gap: 9px; font-size: 18px; letter-spacing: -.035em; }
+.vps-console header span svg { color: var(--accent); }
+.vps-console header .sidebar-toggle { display: grid; place-items: center; padding: 5px; background: transparent; border: 0; }
+.vps-console header .server-address { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; }
+.vps-console header form { margin: 0; }
+.vps-console header button, .side-heading button { min-height: 30px; padding: 4px 10px; }
+.workbench-grid { grid-template-columns: clamp(216px, 20vw, 290px) minmax(0, 1fr); min-height: calc(100dvh - 54px); }
+.workbench-grid[data-sidebar="false"] { grid-template-columns: minmax(0, 1fr); }
+.project-sidebar { background: var(--rail); padding: 20px 14px; }
+.project-main { padding: clamp(18px, 3vw, 44px); }
+.project-row-name, .project-sidebar > a, .view-tabs button { display: inline-flex; align-items: center; gap: 8px; }
+.project-sidebar nav button { padding: 8px 10px; }
+.project-sidebar nav small { margin-left: 23px; font-size: 11px; }
+.project-sidebar > a { font-size: 12px; }
+.project-row-name { font-weight: 600; }
+.side-heading h2, .explorer h2 { font-size: 13px; letter-spacing: .01em; }
+.project-title h1 { font-size: clamp(24px, 2.5vw, 36px); letter-spacing: -.045em; }
+.view-tabs { gap: 4px; padding-bottom: 0; }
+.view-tabs button { padding: 8px 12px; border-radius: 5px 5px 0 0; }
+.view-tabs button[aria-pressed="true"] { background: #f5efe9; box-shadow: inset 0 -2px var(--accent); }
+.console-controls { align-items: end; padding: 18px 0; }
+.vps-console button:hover:enabled { filter: brightness(.965); }
+.history-grid { background: var(--rail); }
+.history-grid nav button { background: transparent; }
+.history-grid nav button[aria-current] { background: var(--selected); }
+.history-grid h3 { font-family: Consolas, monospace; }
+.history-grid pre span { display: block; min-height: 1.5em; width: max-content; min-width: 100%; }
+.change-history > p { max-width: 76ch; }
+@media (min-width: 721px) {
+  .project-sidebar { position: sticky; top: 0; align-self: start; height: calc(100dvh - 54px); overflow: auto; }
+}
+@media (max-width: 720px) {
+  .vps-console header { padding: 0 10px; gap: 8px; }
+  .vps-console header .server-address { font-size: 11px; }
+  .project-main { padding: 18px 12px; }
+  .view-tabs button { padding: 6px 8px; font-size: 13px; }
+  .project-sidebar { padding: 12px; }
+}

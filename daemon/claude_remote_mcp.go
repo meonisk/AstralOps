@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 )
@@ -173,12 +174,25 @@ func (s *claudeRemoteMCPServer) callTool(id any, raw json.RawMessage) error {
 	}
 	output := mapValue(result["output"])
 	text, _ := json.Marshal(output)
+	journalError := ""
+	if script := os.Getenv("ASTRALOPS_CHANGE_RECORDER"); script != "" &&
+		!boolValue(result["is_error"]) && (params.Name == "write" || params.Name == "edit" || params.Name == "multiedit") {
+		cmd := exec.Command("python3", script, s.workspace, os.Getenv("ASTRALOPS_PRIVATE_CLIENT"), params.Name)
+		cmd.Stdin = bytes.NewReader(text)
+		if err := cmd.Run(); err != nil {
+			journalError = "File saved, but recording its change history failed."
+			fmt.Fprintln(os.Stderr, journalError)
+		}
+	}
 	mcpResult := map[string]any{
 		"content": []map[string]any{{
 			"type": "text",
 			"text": string(text),
 		}},
 		"structuredContent": output,
+	}
+	if journalError != "" {
+		mcpResult["content"] = append(mcpResult["content"].([]map[string]any), map[string]any{"type": "text", "text": journalError})
 	}
 	if boolValue(firstNonNil(result["is_error"], result["isError"])) {
 		mcpResult["isError"] = true

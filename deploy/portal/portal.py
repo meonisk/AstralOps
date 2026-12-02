@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import aiohttp
+import changes
 import devices
 import project_links
 from signin import COOKIE, signed_in, forget, login, enroll
@@ -165,6 +166,18 @@ async def desktop_download(r):
     raise web.HTTPFound("https://github.com/meonisk/AstralOps/releases/latest/download/AstralOps-Windows-x64-portable.zip")
 
 
+async def history(r):
+    ws, _ = await workspace(r)
+    key = int(r.match_info.get("entry", "0"))
+    cursor = r.query.get("before", "0")
+    if not re.fullmatch(r"[0-9]{1,18}", cursor):
+        raise web.HTTPBadRequest()
+    result = await asyncio.to_thread(changes.read, ws["id"], key, int(cursor))
+    if result is None:
+        raise web.HTTPNotFound()
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
 async def manage(r):
     workspaces = await asyncio.to_thread(projects.core, "/v1/workspaces")
     ws = next((w for w in workspaces if w["id"] == r.match_info["ws"] and w["target"] == "ssh"), None)
@@ -271,6 +284,8 @@ for method, path, handler in [
     ("GET", "/", static), ("GET", "/ui/{file:.*}", static), ("GET", "/v1/workbench", workbench),
     ("POST", "/manage/projects", create), ("POST", "/manage/ssh", create),
     ("GET", "/manage/ssh-key", ssh_key),
+    ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes", history),
+    ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes/{entry:[1-9][0-9]{0,17}}", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/{action:start|stop|upload|clone}", manage),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/resume/{client:codex|claude|agy}", resume_terminal),
