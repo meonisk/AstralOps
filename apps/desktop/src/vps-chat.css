@@ -118,3 +118,11 @@
   .vps-console .chat-send { margin-left:auto; }
   .chat-composer { margin-bottom:8px; }
 }
+
+.chat-starters { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin:14px auto; }
+.vps-console .chat-starters button,.vps-console .command-toggle { font-size:12px; min-height:28px; }
+.command-list { display:grid; margin:3px 10px; padding:4px; background:var(--rail); border:1px solid var(--line); border-radius:6px; }
+.vps-console .command-list button { display:flex; gap:12px; align-items:center; background:transparent; color:var(--ink); border:0; text-align:left; }
+.vps-console .command-list button:is(:hover,:focus-visible,[data-selected="true"]) { background:var(--selected); }
+.command-list code { min-width:6em; color:var(--accent); }
+.composer-bar>span { min-width:0; overflow:hidden; text-overflow:ellipsis; }

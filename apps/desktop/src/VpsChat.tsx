@@ -14,6 +14,11 @@ type Turn = { id:number; stamp:string; prompt:string; answer:string; status:"run
   activity?:Operation[]; duration_ms?:number;effective_model?:string;progress?:string; settings?:Partial<AgentPrefs>; replies?:{title?:string;stamp:string;channel:"terminal"|"chat";skipped:boolean}[]; code:string; files:ChangedFile[]; more_files:boolean };
 type Page = { items:Turn[]; more:boolean };
 type Draft = {text:string; key:string};
+const commands=[
+  {id:"/explain",label:"Разобрать код",prompt:"Объясни, как работает код, и укажи связанные файлы."},
+  {id:"/plan",label:"Составить план",prompt:"Предложи план решения по шагам. Дождись моего ответа перед изменением файлов."},
+  {id:"/review",label:"Проверить изменения",prompt:"Проверь изменения проекта. Укажи возможные ошибки и предложи проверки."},
+];
 const emptyDraft = ():Draft => ({text:"", key:crypto.randomUUID()});
 const Markdown = lazy(()=>import("./VpsMarkdown"));
 const elapsed=(ms:number)=>ms<1000?"< 1 с":Math.round(ms/1000)+" с";
@@ -105,6 +110,19 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
   const prefs=editedPrefs||{...defaultPrefs,...initialPrefs};
   const [draft,setDraft]=useState(()=>loadDraft(draftKey));
   const [turns,setTurns]=useState<Turn[]>([]);
+  const editor=useRef<HTMLTextAreaElement>(null);
+  const [showCommands,setShowCommands]=useState(false);
+  const [commandIndex,setCommandIndex]=useState(0);
+  const prefix=/^\/[a-z]*$/i.test(draft.text)?draft.text.toLowerCase():"";
+  const choices=commands.filter(c=>!prefix || c.id.startsWith(prefix));
+  const menu=showCommands && choices.length>0;
+  function insertCommand(command:typeof commands[number]){
+    const context=prefix?"":draft.text;
+    const text=command.prompt+"\n\n"+context;
+    if(text.length>8000){setSendError("Шаблон и черновик вместе превышают лимит в 8000 символов.");return;}
+    setSendError("");setDraft({text,key:crypto.randomUUID()});
+    setShowCommands(false);editor.current?.focus();
+  }
   const [more,setMore]=useState(false);
   const [older,setOlder]=useState(false);
   const [ready,setReady]=useState(false);
@@ -187,7 +205,7 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
     try{
       await request(base,"POST",{request:draft.key,prompt:draft.text.trim(),settings:prefs});
       if(!alive.current) return;
-      setDraft(emptyDraft());atBottom.current=true;
+      setShowCommands(false);setDraft(emptyDraft());atBottom.current=true;
       setReady(false);setRefresh(r=>r+1);
     }catch(e){if(alive.current)setSendError(String(e));}
     finally{pending.current=false;if(alive.current)setSending(false);}
@@ -199,18 +217,28 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
         {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} root={root} openFile={openFile} terminal={terminal} openTask={openTask} base={base}/>)}
         {!turns.length && <div className="chat-empty"><span className="empty-glyph"><MessageSquare size={22}/></span>
           <h2>{ready?"Что сделаем в проекте?":readError?"Чат недоступен":"Загружаем переписку…"}</h2>
-          {ready && <p>Поставьте задачу агенту. Его правки появятся в дереве файлов.</p>}</div>}
+          {ready && <><p>Напишите задачу своими словами или начните с шаблона.</p>
+            {!draft.text && <div className="chat-starters">{commands.map(c=><button key={c.id} onClick={()=>insertCommand(c)}>{c.label}</button>)}</div>}</>}</div>}
       </div>
     </div>
     <form className="chat-composer" onSubmit={e=>{e.preventDefault();void submit();}}>
       {(readError || sendError) && <p role="alert">{sendError || readError}</p>}
-      <textarea aria-label="Задача агенту" placeholder={awaiting?"Черновик следующего сообщения…":`Напишите задачу для ${name}…`} value={draft.text}
+      <textarea aria-describedby={menu?"command-hint":undefined} ref={editor} aria-label="Задача агенту" placeholder={running?"Черновик следующего сообщения…":`Напишите задачу для ${name}…`} value={draft.text}
         maxLength={8000} disabled={sending} rows={2}
-        onChange={e=>setDraft({text:e.target.value,key:crypto.randomUUID()})}
-        onKeyDown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void submit();}}}/>
+        onChange={e=>{setDraft({text:e.target.value,key:crypto.randomUUID()});setShowCommands(/^\/[a-z]*$/i.test(e.target.value));setCommandIndex(0);}}
+        onKeyDown={e=>{
+          if(e.nativeEvent.isComposing)return;
+          if(menu && e.key==="Escape"){e.preventDefault();setShowCommands(false);return;}
+          if(menu && (e.key==="ArrowDown" || e.key==="ArrowUp")){e.preventDefault();setCommandIndex(i=>(i+(e.key==="ArrowDown"?1:-1)+choices.length)%choices.length);return;}
+          if(menu && e.key==="Enter" && !e.shiftKey){e.preventDefault();insertCommand(choices[commandIndex]||choices[0]);return;}
+          if(e.key==="Enter" && !e.shiftKey){e.preventDefault();void submit();}}}/>
+      {menu && <div className="command-list" aria-label="Шаблоны задач" onKeyDown={e=>{if(e.key==="Escape"){setShowCommands(false);editor.current?.focus();}}}>
+        <small id="command-hint" aria-live="polite">{choices[commandIndex]?.label} · ↑ ↓ выбрать · Enter вставить · Esc закрыть</small>
+        {choices.map((c,i)=><button type="button" key={c.id} data-selected={i===commandIndex} onClick={()=>insertCommand(c)}><code>{c.id}</code>{c.label}</button>)}
+      </div>}
       <AgentSettings client={client} value={prefs} catalog={catalog} change={next=>void savePrefs(next)} disabled={saving || sending || !!running}/>
-      <div className="composer-bar">{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLFormElement>(".chat-interaction");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
-        <span>{inTerminal?"Завершите связанный терминал, чтобы писать в чате":name}</span>}
+      <div className="composer-bar"><button type="button" className="command-toggle" aria-expanded={menu} title="Вставить шаблон задачи" disabled={sending} onClick={()=>{setShowCommands(!menu);setCommandIndex(0);editor.current?.focus();}}>/ Команды</button>{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLElement>(".task-request");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
+        <span>{inTerminal?"Завершите связанный терминал, чтобы писать в чате":running?"Агент работает · можно писать черновик":name}</span>}
         <small title="Enter отправляет сообщение, Shift+Enter добавляет строку">Shift+Enter · новая строка</small>
         <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || saving || inTerminal || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
       </div>
