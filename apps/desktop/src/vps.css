@@ -518,3 +518,105 @@
 .code-surface pre { overflow: visible; max-height: none; background: transparent; }
 .line-numbers { position: sticky; left: 0; align-self: flex-start; text-align: right; user-select: none; color: var(--muted); background: var(--rail); border-right: 1px solid var(--line); }
 .vps-console .history-narrow, .vps-console .history-back { display: block; margin: 8px 0; font-size: 12px; min-height: 28px; color: var(--accent); }
+
+.explorer-filters {
+  display: flex;
+  padding: 3px;
+  margin: 10px 0;
+  gap: 2px;
+  background: var(--selected);
+  border-radius: 6px;
+}
+.explorer-filters button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 4px;
+  min-height: 28px;
+  padding: 4px 5px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+}
+.explorer-filters button[aria-pressed=true] {
+  background: var(--canvas);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(34 31 26 / 10%);
+}
+.file-row {
+  --mark-edit: var(--accent);
+  --mark-new: #32634c;
+  --mark-delete: #934748;
+}
+.file-row .file-name { flex: 1; }
+.file-row .file-mark {
+  flex: none;
+  padding-inline: 3px;
+  font: 600 10px/1.5 "Segoe UI", system-ui, sans-serif;
+  color: var(--mark-edit);
+}
+.file-row[data-change=create] .file-mark { color: var(--mark-new); }
+.file-row[data-change=delete] .file-mark { color: var(--mark-delete); }
+.file-row[data-change=delete] .file-name { text-decoration: line-through; color: var(--muted); }
+.file-row[data-change=dir] .file-mark { font-size: 16px; }
+.snapshot-summary {
+  font-size: 12px;
+  margin: 6px 0 2px;
+  color: var(--muted);
+}
+.snapshot-summary summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  list-style: none;
+}
+.snapshot-summary summary::-webkit-details-marker { display:none; }
+.snapshot-summary summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.snapshot-summary summary svg { flex: none; }
+.snapshot-summary[data-state=ready] summary > svg:first-child { color: #32634c; }
+.snapshot-summary[data-state=limited] summary > svg:first-child { color: var(--accent); }
+.snapshot-summary[open] summary > svg:last-child { transform: rotate(180deg); }
+.snapshot-summary dl { margin: 5px 0; padding: 6px 8px; border-left: 2px solid var(--line-strong); }
+.snapshot-summary dl div { display: flex; justify-content: space-between; gap: 8px; }
+.snapshot-summary dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion:no-preference) {
+  .snapshot-spinner { animation: snapshot-turn 2.4s linear infinite; }
+  @keyframes snapshot-turn { to { transform: rotate(360deg); } }
+}
+.vps-console .version-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.version-picker select { max-width: 100%; padding: 5px 9px; font-size: 13px; }
+.history-grid.file-difference { display: block; margin-top: 8px; }
+.file-difference article { padding: 10px 12px; }
+@media (max-width:720px) {
+  .file-row .file-entry, .file-row .enter-dir { min-height: 34px; }
+  .explorer { max-height: 52dvh; }
+}
+
+.patch-totals { display: flex; gap: 8px; margin: 4px 0 10px; font: 600 12px Consolas, monospace; }
+.patch-plus { color: #185338; }
+.patch-minus { color: #933b38; }
+.patch-scroll { overflow: auto; max-height: 58vh; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); }
+.patch-lines { width: max-content; min-width: 100%; }
+.patch-line { display: grid; grid-template-columns: 4ch 4ch minmax(0,1fr); font: 13px/1.6 Consolas, monospace; min-height: 1.6em; }
+.patch-line .patch-number { text-align: right; padding-right: .55ch; color: var(--muted); user-select: none; font-size: 11px; line-height: 1.9; }
+.patch-line code { padding: 0 8px; white-space: pre; font: inherit; }
+.patch-add { background: #e6f4eb; }
+.patch-del { background: #fcebea; }
+.patch-range { background: #edf2f7; }
+.patch-meta { color: var(--muted); }
+.patch-message { font-size: 13px; white-space: pre-wrap; }
+.vps-console .patch-more { min-height: 28px; font-size: 12px; margin-top: 8px; }

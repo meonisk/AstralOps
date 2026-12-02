@@ -28,12 +28,31 @@ local $/; my $batch = decode_json(<$fh>);
 $batch->{cursor}=$name;
 print encode_json($batch);
 """
+MAX_CACHE = 2 * 1024**3
 health = {}
 
 
 def tables(db):
     db.execute("CREATE TABLE IF NOT EXISTS snapshots(path TEXT PRIMARY KEY, body BLOB, stamp TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS observer(cursor TEXT)")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='cache_UPDATE'").fetchone():
+        return
+    db.execute("SAVEPOINT install_cache_totals")
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS cache_size(id INTEGER PRIMARY KEY, files INTEGER, bytes INTEGER)")
+        db.execute("INSERT OR REPLACE INTO cache_size SELECT 1,count(body),coalesce(sum(length(body)),0) FROM snapshots")
+        for event,update in (
+            ("INSERT", "files=files+(new.body IS NOT NULL),bytes=bytes+coalesce(length(new.body),0)"),
+            ("DELETE", "files=files-(old.body IS NOT NULL),bytes=bytes-coalesce(length(old.body),0)"),
+            ("UPDATE", "files=files+(new.body IS NOT NULL)-(old.body IS NOT NULL),bytes=bytes+coalesce(length(new.body),0)-coalesce(length(old.body),0)"),
+        ):
+            db.execute(f"CREATE TRIGGER IF NOT EXISTS cache_{event} AFTER {event} ON snapshots BEGIN UPDATE cache_size SET {update} WHERE id=1; END")
+    except Exception:
+        db.execute("ROLLBACK TO install_cache_totals")
+        raise
+    finally:
+        db.execute("RELEASE install_cache_totals")
+
 
 
 def seed(wid, files):
@@ -43,7 +62,7 @@ def seed(wid, files):
     try:
         with db:
             tables(db)
-            db.executemany("INSERT OR IGNORE INTO snapshots VALUES(?,?,datetime('now'))",
+            db.executemany("INSERT OR IGNORE INTO snapshots VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
                            ((path,zlib.compress(text.encode())) for path,text in files.items()
                             if isinstance(text,str) and len(text.encode()) <= 65536))
             trim(db)
@@ -76,7 +95,7 @@ def ingest(db, batch):
         if kind == "delete":
             db.execute("DELETE FROM snapshots WHERE path=?", (path,))
         else:
-            db.execute("INSERT OR REPLACE INTO snapshots VALUES(?,?,datetime('now'))",
+            db.execute("INSERT INTO snapshots VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(path) DO UPDATE SET body=excluded.body,stamp=excluded.stamp",
                        (path, zlib.compress(text.encode()) if text is not None else None))
         if kind == "edit" and old is not None and text == old:
             if not previous["later"]:
@@ -84,6 +103,8 @@ def ingest(db, batch):
             old = None
         if kind == "create" and previous and old != text:
             kind = "edit"
+        if kind == "create":
+            old = ""
         if old is None and kind != "create":
             patch = "Предыдущая версия текста не попала в кэш."
         elif kind != "delete" and text is None:
@@ -103,9 +124,15 @@ def ingest(db, batch):
 
 
 def trim(db):
-    # Bound the version cache independently of the permanent history.
-    db.execute("""DELETE FROM snapshots WHERE rowid IN (SELECT rowid FROM snapshots
-                  ORDER BY stamp DESC, rowid DESC LIMIT -1 OFFSET 4096)""")
+    if db.execute("SELECT bytes FROM cache_size").fetchone()[0] > MAX_CACHE:
+        db.execute("""DELETE FROM snapshots WHERE rowid IN (SELECT rowid FROM snapshots
+                   WHERE body IS NOT NULL ORDER BY stamp ASC LIMIT 256)""")
+
+
+def ssh(ws):
+    return ["ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=5","-o","ServerAliveInterval=4",
+            "-C","-o","ControlMaster=auto","-o","ControlPersist=20","-o",
+            f"ControlPath={changes.ROOT}/ssh-%C","--",ws["ssh"]["endpoint"]]
 
 
 def poll(ws):
@@ -115,9 +142,7 @@ def poll(ws):
         tables(db)
         row = db.execute("SELECT cursor FROM observer LIMIT 1").fetchone()
         cursor = row[0] if row else ""
-        cmd = ["ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=4","-o","ServerAliveInterval=4",
-               "-o","ControlMaster=auto","-o","ControlPersist=20","-o",f"ControlPath={changes.ROOT}/ssh-%C",
-               "--",ws["ssh"]["endpoint"],shlex.join(["perl","-",cursor])]
+        cmd = [*ssh(ws),shlex.join(["perl","-",cursor])]
         batch = json.loads(projects.run(*cmd,data=READER.encode(),timeout=12))
         if batch.get("cursor"):
             with db:

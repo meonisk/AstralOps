@@ -33,7 +33,7 @@ def bundle(stage):
         for directory,names in scripts.items():
             for name in names.split():source(directory,name)
         for directory,names in {
-            "portal":"Caddyfile portal.py devices.py signin.py projects.py changes.py observe.py project_links.py browse.pl limits.yaml sshd-link.conf astralops-link.service astralops-portal.service astralops-web.service",
+            "portal":"Caddyfile portal.py devices.py signin.py projects.py changes.py observe.py baseline.py baseline.pl project_links.py browse.pl limits.yaml sshd-link.conf astralops-link.service astralops-portal.service astralops-web.service",
             "private-cli":"Dockerfile",
             "ssh-workspace":"Dockerfile sshd_config",
         }.items():

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import aiohttp
+import baseline
 import observe
 import changes
 import devices
@@ -186,6 +187,9 @@ async def manage(r):
     ws = next((w for w in workspaces if w["id"] == r.match_info["ws"] and w["target"] == "ssh"), None)
     if ws is None:
         raise web.HTTPNotFound()
+    if r.path.endswith("/file-status"):
+        result=await asyncio.to_thread(baseline.status,ws,r.query.get("path",""))
+        return web.json_response(result,headers={"Cache-Control":"no-store"})
     action = r.match_info.get("action")
     async with busy:
         if r.match_info.get("browse"):
@@ -288,10 +292,11 @@ async def proxy(r):
 
 app = web.Application(middlewares=[access], client_max_size=32 * 1024**2 + 1)
 async def observer_context(app):
-    task = asyncio.create_task(observe.collect())
+    tasks = [asyncio.create_task(fn()) for fn in (observe.collect,baseline.collect)]
     yield
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 app.cleanup_ctx.append(observer_context)
 for method, path, handler in [
@@ -304,6 +309,7 @@ for method, path, handler in [
     ("GET", "/", static), ("GET", "/ui/{file:.*}", static), ("GET", "/v1/workbench", workbench),
     ("POST", "/manage/projects", create), ("POST", "/manage/ssh", create),
     ("GET", "/manage/ssh-key", ssh_key),
+    ("GET", "/manage/{ws:ws_[0-9a-f]+}/file-status", manage),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes/{entry:[1-9][0-9]{0,17}}", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),

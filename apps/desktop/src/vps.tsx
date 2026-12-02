@@ -12,7 +12,7 @@ import "./i18n";
 import "./styles.css";
 import "./vps.css";
 
-import { FileTree, FilePreview } from "./VpsExplorer";
+import { FileTree, FilePreview, type FileTab } from "./VpsExplorer";
 import { Connect } from "./VpsConnect";
 import { ProjectHistory } from "./VpsHistory";
 import { ProjectTools, request } from "./VpsProjects";
@@ -128,6 +128,7 @@ function source(ws: Workspace) {
 type View = {
   project: string;
   file: string;
+  fileTab: FileTab;
   pane: "terminal" | "file" | "settings" | "history";
   terminal: string;
   client: PrivateCLI;
@@ -138,6 +139,7 @@ function loadView(): View {
   const empty: View = {
     project: "",
     file: "",
+    fileTab: "file",
     pane: "terminal",
     terminal: "",
     client: "codex",
@@ -152,7 +154,7 @@ function loadView(): View {
       !["terminal", "file", "settings", "history"].includes(v.pane)
     )
       return empty;
-    return { ...empty, ...v };
+    return { ...empty, ...v, fileTab: v.fileTab === "history" ? "history" : "file" };
   } catch {
     return empty;
   }
@@ -184,11 +186,12 @@ function Console() {
     initial.pane,
   );
   const [file, setFile] = useState(initial.file);
+  const [fileTab, setFileTab] = useState(initial.fileTab);
   const [revision, setRevision] = useState(0);
   const remembered = useRef(
     new Map<
       string,
-      { file: string; pane: typeof pane; terminal: string; paused: boolean }
+      { file: string; fileTab: FileTab; pane: typeof pane; terminal: string; paused: boolean }
     >(),
   );
   function selectProject(id: string) {
@@ -196,6 +199,7 @@ function Console() {
     if (project)
       remembered.current.set(project.id, {
         file,
+        fileTab,
         pane,
         terminal: tab?.terminal_id || "",
         paused,
@@ -204,6 +208,7 @@ function Console() {
     setPaused(previous?.paused || false);
     setChosen(id);
     setFile(previous?.file || "");
+    setFileTab(previous?.fileTab || "file");
     setPane(previous?.pane || "terminal");
     setSelectedTab(previous?.terminal || "");
     setError("");
@@ -277,6 +282,7 @@ function Console() {
     const value: View = {
       project: project.id,
       file,
+      fileTab,
       pane,
       terminal: tab?.terminal_id || "",
       client,
@@ -287,7 +293,7 @@ function Console() {
     } catch {
       /* private storage unavailable */
     }
-  }, [project?.id, file, pane, tab?.terminal_id, client, paused]);
+  }, [project?.id, file, fileTab, pane, tab?.terminal_id, client, paused]);
   useEffect(() => {
     if (!project || !hosted || startup.current === project.id) return;
     startup.current = project.id;
@@ -410,9 +416,11 @@ function Console() {
                   id={project.id}
                   revision={revision}
                   selected={pane === "file" ? file : ""}
-                  choose={(p) => {
+                  visible={sidebar}
+                  choose={(p, tab) => {
                     closeMobileSidebar();
                     setFile(p);
+                    setFileTab(tab);
                     setPane("file");
                     setAdding(false);
                   }}
@@ -494,6 +502,8 @@ function Console() {
                       id={project.id}
                       root={(project as Workspace & {root?:string}).root}
                       path={file}
+                      tab={fileTab}
+                      setTab={setFileTab}
                     />
                   )}
                   {pane === "terminal" && (
