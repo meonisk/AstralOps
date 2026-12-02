@@ -106,3 +106,55 @@
 .vps-console [role="alert"] {
   color: #ffb6a7;
 }
+.project-tools {
+  border-top: 1px solid #364344;
+  padding: 16px 0 24px;
+}
+.project-tools h2 {
+  font-size: 17px;
+  margin: 0;
+}
+.tools-head,
+.drop-area {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tools-head small {
+  color: #9eeace;
+}
+.drop-area {
+  justify-content: space-between;
+  border: 1px dashed #647f77;
+  border-radius: 6px;
+  padding: 16px;
+  margin: 14px 0;
+}
+.drop-area small {
+  display: block;
+  color: #abc0bb;
+}
+.drop-area[data-drag="true"] {
+  background: #28443b;
+}
+.project-tools details {
+  padding: 7px 0;
+}
+.project-tools summary {
+  cursor: pointer;
+}
+.project-tools details > input {
+  width: 100%;
+  font: 13px monospace;
+}
+.project-tools ul {
+  max-height: 12em;
+  overflow: auto;
+}
+.vps-console header form {
+  margin-left: auto;
+}
+.vps-console {
+  overflow-wrap: anywhere;
+}

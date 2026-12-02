@@ -1,0 +1,7 @@
+services:
+  workspace:
+    mem_limit: 512m
+    cpus: 1
+  gateway:
+    mem_limit: 32m
+    pids_limit: 64

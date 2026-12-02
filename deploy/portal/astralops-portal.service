@@ -1,0 +1,22 @@
+[Unit]
+Description=AstralOps project manager
+After=docker.service astralops-host.service
+Requires=docker.service
+[Service]
+User=astralops
+Group=astralops-web
+SupplementaryGroups=docker astralops
+Environment=HOME=/var/lib/astralops
+EnvironmentFile=/etc/astralops-web.env
+RuntimeDirectory=astralops-portal
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 /opt/astralops/portal.py
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/astralops
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target

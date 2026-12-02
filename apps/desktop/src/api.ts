@@ -210,8 +210,8 @@ export interface ControlChannel {
   openSocket(path: string): WebSocket;
 }
 
-export function createLocalCoreClient(info: DaemonInfo): CoreClient {
-  return new LocalCoreClient(new LocalHttpControlChannel(info));
+export function createLocalCoreClient(info: DaemonInfo, origin?: string): CoreClient {
+  return new LocalCoreClient(new LocalHttpControlChannel(info, origin));
 }
 
 export function createRemoteCoreClient(info: DaemonInfo, hostDeviceId: string): CoreClient {
@@ -451,8 +451,8 @@ export class LocalHttpControlChannel implements ControlChannel {
   private readonly baseUrl: string;
   private readonly token: string;
 
-  constructor(info: DaemonInfo) {
-    this.baseUrl = `http://${info.host}:${info.port}`;
+  constructor(info: DaemonInfo, origin?: string) {
+    this.baseUrl = origin ?? `http://${info.host}:${info.port}`;
     this.token = info.token;
   }
 
@@ -560,7 +560,7 @@ export class LocalHttpControlChannel implements ControlChannel {
   }
 
   private headers(auth: boolean): HeadersInit {
-    return auth ? { Authorization: `Bearer ${this.token}` } : {};
+    return auth && this.token ? { Authorization: `Bearer ${this.token}` } : {};
   }
 
   private async parse<T>(res: Response): Promise<T> {

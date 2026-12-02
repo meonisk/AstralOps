@@ -1,0 +1,26 @@
+{
+  "productName": "AstralOps VPS",
+  "version": "0.1.0",
+  "identifier": "space.astralops.vps",
+  "build": {
+    "frontendDist": "launch"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "AstralOps · VPS",
+        "width": 1180,
+        "height": 800,
+        "minWidth": 380,
+        "minHeight": 520,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

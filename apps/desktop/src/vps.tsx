@@ -1,26 +1,49 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LockKeyhole, Plus, TerminalSquare } from "lucide-react";
-import type { PrivateCLI, WorkbenchState, Workspace } from "@astralops/protocol";
+import type {
+  PrivateCLI,
+  WorkbenchState,
+  Workspace,
+} from "@astralops/protocol";
 import { createLocalCoreClient } from "./api";
 import { TerminalTab } from "./components/RightPanel";
 import "./i18n";
 import "./styles.css";
 import "./vps.css";
 
-const token = new URLSearchParams(location.hash.slice(1)).get("token") || sessionStorage.getItem("astralops-vps");
+import { CreateProject, ProjectTools } from "./VpsProjects";
+
+const hosted = location.protocol === "https:";
+const token = hosted
+  ? null
+  : new URLSearchParams(location.hash.slice(1)).get("token") ||
+    sessionStorage.getItem("astralops-vps");
 if (location.hash) history.replaceState(null, "", location.pathname);
 if (token) sessionStorage.setItem("astralops-vps", token);
-const api = createLocalCoreClient({
-  host: location.hostname,
-  port: Number(location.port) || 80,
-  token: token || "",
-  pid: 0,
-});
-const clients: Record<PrivateCLI, string> = { codex: "Codex", claude: "Claude Code", agy: "Antigravity" };
+const api = createLocalCoreClient(
+  {
+    host: location.hostname,
+    port: Number(location.port) || 80,
+    token: token || "",
+    pid: 0,
+  },
+  hosted ? location.origin : undefined,
+);
+const clients: Record<PrivateCLI, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  agy: "Antigravity",
+};
 const noop = () => {};
 
-function ProjectForm({ done, cancel }: { done: (ws: Workspace) => void; cancel: () => void }) {
+function ProjectForm({
+  done,
+  cancel,
+}: {
+  done: (ws: Workspace) => void;
+  cancel: () => void;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   return (
@@ -60,7 +83,14 @@ function ProjectForm({ done, cancel }: { done: (ws: Workspace) => void; cancel: 
       </label>
       <label>
         Порт
-        <input name="port" type="number" defaultValue="22" min="1" max="65535" required />
+        <input
+          name="port"
+          type="number"
+          defaultValue="22"
+          min="1"
+          max="65535"
+          required
+        />
       </label>
       <label>
         Удалённый каталог
@@ -87,7 +117,7 @@ function Console() {
   const [error, setError] = useState("");
   const [syncError, setSyncError] = useState("");
   useEffect(() => {
-    if (!token) return;
+    if (!token && !hosted) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -109,19 +139,28 @@ function Console() {
       clearTimeout(timer);
     };
   }, []);
-  const projects = Object.values(state?.workspaces || {}).filter((ws) => ws.target === "ssh");
+  const projects = Object.values(state?.workspaces || {}).filter(
+    (ws) => ws.target === "ssh",
+  );
   const project = projects.find((ws) => ws.id === chosen) || projects[0];
   const tabs = Object.values(state?.terminal_tabs || {}).filter(
-    (tab) => tab.workspace_id === project?.id && tab.status === "open" && Object.hasOwn(clients, tab.shell || ""),
+    (tab) =>
+      tab.workspace_id === project?.id &&
+      tab.status === "open" &&
+      Object.hasOwn(clients, tab.shell || ""),
   );
-  const tab = tabs.find((item) => item.terminal_id === selectedTab) || tabs.at(-1);
+  const tab =
+    tabs.find((item) => item.terminal_id === selectedTab) || tabs.at(-1);
   async function launch() {
     if (!project || busy) return;
     setBusy(true);
     setError("");
     try {
       await api.connectWorkspace(project.id);
-      const result = await api.terminal.createWorkspaceTerminal(project.id, client);
+      const result = await api.terminal.createWorkspaceTerminal(
+        project.id,
+        client,
+      );
       setSelectedTab(result.terminal_id);
       setState(await api.workbench());
     } catch (err) {
@@ -143,6 +182,7 @@ function Console() {
       setBusy(false);
     }
   }
+  const Form = hosted ? CreateProject : ProjectForm;
   return (
     <main className="vps-console">
       <header>
@@ -150,9 +190,17 @@ function Console() {
           <TerminalSquare size={22} /> AstralOps
         </span>
         <small>VPS</small>
+        {hosted && (
+          <form action="/logout" method="post">
+            <button>Выйти</button>
+          </form>
+        )}
       </header>
-      {!token ? (
-        <p>Откройте консоль с компьютера командой open-ui.py с SSH-алиасом сервера.</p>
+      {!token && !hosted ? (
+        <p>
+          Откройте консоль с компьютера командой open-ui.py с SSH-алиасом
+          сервера.
+        </p>
       ) : (
         <>
           <section className="console-controls">
@@ -184,7 +232,11 @@ function Console() {
             </button>
             <label>
               Агент
-              <select disabled={busy} value={client} onChange={(e) => setClient(e.target.value as PrivateCLI)}>
+              <select
+                disabled={busy}
+                value={client}
+                onChange={(e) => setClient(e.target.value as PrivateCLI)}
+              >
                 {Object.entries(clients).map(([id, label]) => (
                   <option key={id} value={id}>
                     {label}
@@ -192,31 +244,49 @@ function Console() {
                 ))}
               </select>
             </label>
-            <button className="launch" disabled={!project || busy} onClick={() => void launch()}>
+            <button
+              className="launch"
+              disabled={!project || busy}
+              onClick={() => void launch()}
+            >
               <LockKeyhole size={15} /> Запустить приватно
             </button>
           </section>
           {adding && (
-            <ProjectForm
+            <Form
               cancel={() => setAdding(false)}
               done={(ws) => {
-                setState((s) => s && { ...s, workspaces: { ...s.workspaces, [ws.id]: ws } });
+                setState(
+                  (s) =>
+                    s && { ...s, workspaces: { ...s.workspaces, [ws.id]: ws } },
+                );
                 setChosen(ws.id);
                 setAdding(false);
               }}
             />
+          )}
+          {hosted && project && (
+            <ProjectTools key={project.id} id={project.id} />
           )}
           {(error || syncError) && <p role="alert">{error || syncError}</p>}
           <section className="console-terminal">
             <div className="console-tabs">
               <strong>Терминал</strong>
               {tabs.map((t, i) => (
-                <button key={t.terminal_id} aria-pressed={t === tab} onClick={() => setSelectedTab(t.terminal_id)}>
+                <button
+                  key={t.terminal_id}
+                  aria-pressed={t === tab}
+                  onClick={() => setSelectedTab(t.terminal_id)}
+                >
                   {clients[t.shell as PrivateCLI]} · {i + 1}
                 </button>
               ))}
               {tab && (
-                <button className="stop" disabled={busy} onClick={() => void stop()}>
+                <button
+                  className="stop"
+                  disabled={busy}
+                  onClick={() => void stop()}
+                >
                   Завершить сеанс
                 </button>
               )}
@@ -233,7 +303,9 @@ function Console() {
                   onTitleChange={noop}
                 />
               ) : (
-                <p>Выберите проект и запустите агента, чтобы открыть терминал.</p>
+                <p>
+                  Выберите проект и запустите агента, чтобы открыть терминал.
+                </p>
               )}
             </div>
           </section>
