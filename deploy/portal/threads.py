@@ -1,0 +1,154 @@
+"""Workspace-scoped chat catalogue and projection of native CLI transcripts."""
+from contextlib import closing
+import datetime
+import hashlib
+import re
+import sys
+import time
+import uuid
+
+import chat
+
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",re.I)
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def schema(cx):
+    cx.execute("""CREATE TABLE IF NOT EXISTS threads(
+        id TEXT PRIMARY KEY, workspace TEXT NOT NULL, client TEXT NOT NULL, title TEXT NOT NULL,
+        native TEXT, last_used TEXT NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
+        terminal TEXT, launching REAL, UNIQUE(workspace,client,native))""")
+    cx.execute("CREATE INDEX IF NOT EXISTS threads_scope ON threads(workspace,client,last_used)")
+    if "thread" not in {r[1] for r in cx.execute("PRAGMA table_info(turns)")}:
+        cx.execute("ALTER TABLE turns ADD COLUMN thread TEXT")
+        cx.execute("ALTER TABLE turns ADD COLUMN native_key TEXT")
+        cx.execute("ALTER TABLE turns ADD COLUMN wire_digest TEXT")
+    cx.execute("CREATE UNIQUE INDEX IF NOT EXISTS turn_source ON turns(thread,native_key)")
+    cx.execute("CREATE INDEX IF NOT EXISTS thread_history ON turns(thread,id)")
+    for ws,client in cx.execute("SELECT DISTINCT workspace,client FROM turns WHERE thread IS NULL").fetchall():
+        thread=default(cx,ws,client)
+        cx.execute("UPDATE turns SET thread=? WHERE workspace=? AND client=? AND thread IS NULL",(thread,ws,client))
+
+
+def default(cx,ws,client):
+    ident=uuid.uuid5(uuid.NAMESPACE_URL,"astralops/legacy/"+ws+"/"+client).hex
+    cx.execute("INSERT OR IGNORE INTO threads(id,workspace,client,title,last_used,legacy) VALUES(?,?,?,?,?,1)",
+               (ident,ws,client,"Переписка проекта",now()))
+    return ident
+
+
+def owned(cx,ws,client,ident):
+    row=cx.execute("SELECT * FROM threads WHERE id=? AND workspace=? AND client=?",(ident,ws,client)).fetchone()
+    if not row:
+        raise ValueError("Чат не найден в выбранном проекте")
+    return row
+
+
+def add(ws,client,key,title=""):
+    ident=uuid.uuid5(uuid.NAMESPACE_URL,ws+"/"+client+"/"+key).hex
+    with closing(chat.db()) as cx,cx:
+        cx.execute("INSERT OR IGNORE INTO threads(id,workspace,client,title,last_used) VALUES(?,?,?,?,?)",
+                   (ident,ws,client,title.strip()[:100] or "Новый чат",now()))
+    return ident
+
+
+def public(ws,client):
+    with closing(chat.db()) as cx:
+        rows=cx.execute("""SELECT id,title,native IS NOT NULL AS linked,last_used,terminal,
+            EXISTS(SELECT 1 FROM turns WHERE thread=threads.id AND status='running') AS running
+            FROM threads WHERE workspace=? AND client=? ORDER BY last_used DESC,id""",(ws,client))
+        return [dict(row) for row in rows]
+
+
+def discover(ws,client,items):
+    with closing(chat.db()) as cx,cx:
+        cx.execute("BEGIN IMMEDIATE")
+        if cx.execute("SELECT 1 FROM turns WHERE workspace=? AND client=? AND status='running'",(ws,client)).fetchone():
+            return
+        for item in items:
+            native=item.get("id","")
+            if UUID.fullmatch(native):
+                cx.execute("""INSERT OR IGNORE INTO threads(id,workspace,client,title,native,last_used)
+                    VALUES(?,?,?,?,?,?)""",(uuid.uuid4().hex,ws,client,item["title"][:100],native,now()))
+
+
+def import_turns(ws,client,ident,native,items):
+    with closing(chat.db()) as cx,cx:
+        cx.execute("BEGIN IMMEDIATE")
+        thread=owned(cx,ws,client,ident)
+        if thread["native"]!=native or cx.execute("SELECT 1 FROM turns WHERE thread=? AND status='running'",(ident,)).fetchone():
+            return
+        touched=False
+        for item in items:
+            key=str(item["key"])
+            prompt,answer=item["prompt"][:131072],item["answer"][:131072]
+            if not prompt or not answer: continue
+            existing=cx.execute("SELECT id,answer FROM turns WHERE thread=? AND native_key=?",(ident,key)).fetchone()
+            if existing:
+                if existing["answer"]!=answer:
+                    cx.execute("UPDATE turns SET answer=? WHERE id=?",(answer,existing["id"]))
+                    touched=True
+                continue
+            # A native user message belongs to a submitted turn only if its exact input matches.
+            local=cx.execute("""SELECT id FROM turns WHERE thread=? AND native_key IS NULL AND
+                (prompt=? OR wire_digest=?)
+                AND (status='done' OR code='interrupted') ORDER BY id LIMIT 1""",(ident,prompt,hashlib.sha256(prompt.encode()).hexdigest())).fetchone()
+            if local:
+                cx.execute("UPDATE turns SET native_key=?,answer=?,status='done',code='' WHERE id=?",(key,answer,local["id"]))
+            else:
+                token=uuid.uuid4().hex
+                cx.execute("""INSERT INTO turns(workspace,client,thread,request,run,prompt,answer,status,stamp,native_key)
+                  VALUES(?,?,?,?,?,?,?,'done',?,?)""",(ws,client,ident,"cli-"+token,token,prompt,answer,item.get("stamp") or now(),key))
+            touched=True
+        if touched:cx.execute("UPDATE threads SET last_used=? WHERE id=?",(now(),ident))
+
+
+def get(ws,client,ident):
+    with closing(chat.db()) as cx:
+        return dict(owned(cx,ws,client,ident))
+
+
+def reconcile(ws,tabs):
+    with closing(chat.db()) as cx,cx:
+        for row in cx.execute("SELECT id,client,terminal,launching FROM threads WHERE workspace=? AND (terminal IS NOT NULL OR launching IS NOT NULL)",(ws,)).fetchall():
+            term=tabs.get(row["terminal"]) or {}
+            if (row["terminal"] and not (term.get("workspace_id")==ws and term.get("shell")==row["client"] and term.get("status")=="open")
+                or row["launching"] and time.time()-row["launching"]>180):
+                cx.execute("UPDATE threads SET terminal=NULL,launching=NULL WHERE id=?",(row["id"],))
+
+
+def claim_terminal(ws,client,ident):
+    with closing(chat.db()) as cx,cx:
+        cx.execute("BEGIN IMMEDIATE")
+        row=owned(cx,ws,client,ident)
+        if row["terminal"]:return row["terminal"]
+        if not row["native"]:raise ValueError("Сессия CLI появится после первого ответа агента")
+        if row["launching"] or cx.execute("SELECT 1 FROM turns WHERE thread=? AND status='running'",(ident,)).fetchone():
+            raise chat.Busy("Дождитесь завершения текущего действия в чате")
+        cx.execute("UPDATE threads SET launching=? WHERE id=?",(time.time(),ident))
+
+
+def bind_terminal(ident,term):
+    with closing(chat.db()) as cx,cx:
+        cx.execute("UPDATE threads SET launching=NULL,terminal=? WHERE id=?",(term,ident))
+
+
+def terminal_target(ws,client,term):
+    # The daemon allocates the PTY ID before the portal can bind it to a thread.
+    # An unrelated terminal can never consume this launch, even for the same agent.
+    if not chat.STORE.exists():return ""
+    with closing(chat.db()) as cx:
+        if not cx.execute("SELECT 1 FROM sqlite_master WHERE name='threads'").fetchone():return ""
+        for _ in range(150):
+            row=cx.execute("SELECT native FROM threads WHERE workspace=? AND client=? AND terminal=?",(ws,client,term)).fetchone()
+            if row:
+                if not UUID.fullmatch(row[0]):raise ValueError("Invalid native session")
+                return row[0]
+            if not cx.execute("SELECT 1 FROM threads WHERE workspace=? AND client=? AND launching>?",(ws,client,time.time()-180)).fetchone():return ""
+            time.sleep(.1)
+    raise RuntimeError("Время ожидания привязки терминала истекло")
+
+
+if __name__=="__main__":
+    print(terminal_target(*sys.argv[1:4]))

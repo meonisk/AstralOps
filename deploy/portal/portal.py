@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 from urllib.error import URLError, HTTPError
 import subprocess
 import os
@@ -13,6 +14,8 @@ import baseline
 import observe
 import changes
 import chat
+import chat_sync
+import threads
 import devices
 import project_links
 from signin import COOKIE, signed_in, forget, login, enroll
@@ -87,6 +90,11 @@ async def workbench(r):
     terms = {k: {f: t.get(f) for f in ("terminal_id", "workspace_id", "shell", "status")}
              for k, t in (state.get("terminal_tabs") or {}).items() if t.get("workspace_id") in workspaces
              and t.get("shell") in ("codex", "claude", "agy")}
+    if terms:
+        with closing(chat.db()) as cx:
+            for record in cx.execute("SELECT workspace,terminal,title FROM threads WHERE terminal IS NOT NULL"):
+                tab=terms.get(record["terminal"])
+                if tab and tab["workspace_id"]==record["workspace"]:tab["chat_title"]=record["title"]
     return web.json_response({"workspaces": workspaces, "terminal_tabs": terms})
 
 
@@ -186,6 +194,7 @@ async def history(r):
 async def conversation(r):
     ws, _ = await workspace(r)
     client = r.match_info["client"]
+    ident = r.match_info.get("thread")
     if r.method == "POST":
         if r.content_length is None or r.content_length > 65536:
             raise ValueError("Сообщение слишком большое")
@@ -195,15 +204,76 @@ async def conversation(r):
             or not isinstance(data["prompt"],str) or not 1 <= len(data["prompt"].strip()) <= 8000):
             raise ValueError("Введите задачу длиной до 8000 символов")
         try:
-            row = await chat.start(ws["id"],client,data["request"],data["prompt"].strip())
+            async with resume_locks.setdefault(ws["id"],asyncio.Lock()):
+                tabs=(await snapshot()).get("terminal_tabs") or {}
+                threads.reconcile(ws["id"],tabs)
+                row = await chat.start(ws["id"],client,data["request"],data["prompt"].strip(),ident)
         except chat.Busy as exc:
             return web.json_response({"code":"chat_busy","message":str(exc)},status=409)
         return web.json_response({"id":row},status=202)
     bounds = [r.query.get(k,"0") for k in ("after","before")]
     if not all(re.fullmatch(r"[0-9]{1,18}",n) for n in bounds):
         raise web.HTTPBadRequest()
-    result = await asyncio.to_thread(chat.history,ws["id"],client,*map(int,bounds))
+    result = await asyncio.to_thread(chat.history,ws["id"],client,*map(int,bounds),ident)
     return web.json_response(result,headers={"Cache-Control":"no-store"})
+
+
+async def chat_list(r):
+    ws,state=await workspace(r)
+    wid,client=ws["id"],r.match_info["client"]
+    notice=""
+    if r.method=="POST":
+        if r.path.endswith("/sync"):
+            notice=await chat_sync.fetch(wid,client)
+        else:
+            data=await fields(r,"request")
+            if not threads.UUID.fullmatch(data["request"]):raise ValueError("Некорректный запрос")
+            return web.json_response({"id":threads.add(wid,client,data["request"])},status=201)
+    items=threads.public(wid,client)
+    if not items:
+        threads.add(wid,client,"initial")
+        items=threads.public(wid,client)
+    awaiting={scope[2] for scope,_,future in chat.waiting.values() if not future.done()}
+    for item in items:
+        item["waiting"]=item["id"] in awaiting
+        if ((state.get("terminal_tabs") or {}).get(item["terminal"]) or {}).get("status")!="open":
+            item["terminal"]=None
+    return web.json_response({"items":items,"notice":notice})
+
+
+async def chat_action(r):
+    ws,_=await workspace(r)
+    wid,client,ident,action=ws["id"],r.match_info["client"],r.match_info["thread"],r.match_info["action"]
+    threads.get(wid,client,ident)
+    if action=="sync":
+        return web.json_response({"notice":await chat_sync.fetch(wid,client,ident)})
+    if action=="reply":
+        if not r.content_length or r.content_length>65536:raise ValueError("Ответ слишком большой")
+        data=await r.json()
+        if not isinstance(data,dict) or set(data)!={"ticket","skip","answers"}:raise ValueError("Некорректный ответ")
+        try:chat.respond(wid,client,ident,data)
+        except chat.Busy as exc:return web.json_response({"code":"request_closed","message":str(exc)},status=409)
+        return web.json_response({"answered":True})
+    if action=="rename":
+        data=await fields(r,"title")
+        title=data["title"].strip()
+        if not 1<=len(title)<=100:raise ValueError("Введите название длиной до 100 символов")
+        with closing(chat.db()) as cx,cx:cx.execute("UPDATE threads SET title=? WHERE id=?",(title,ident))
+        return web.json_response({"title":title})
+    async with resume_locks.setdefault(wid,asyncio.Lock()):
+        state=await snapshot()
+        threads.reconcile(wid,state.get("terminal_tabs") or {})
+        existing=threads.get(wid,client,ident)
+        if not existing["terminal"] and existing["native"]:
+            await asyncio.to_thread(projects.core,"/v1/workspaces/"+wid+"/connect",{},150)
+        try:term=threads.claim_terminal(wid,client,ident)
+        except chat.Busy as exc:return web.json_response({"code":"chat_busy","message":str(exc)},status=409)
+        if not term:
+            try:
+                result=await asyncio.to_thread(projects.core,"/v1/workspaces/"+wid+"/private-cli/"+client,{},90)
+                term=result["terminal_id"]
+            finally:threads.bind_terminal(ident,term)
+        return web.json_response({"terminal_id":term})
 
 
 async def manage(r):
@@ -256,6 +326,8 @@ async def resume_terminal(r):
         state = await snapshot()
         tabs = [t for t in (state.get("terminal_tabs") or {}).values()
                 if t.get("workspace_id") == wid and t.get("shell") == client and t.get("status") == "open"]
+        linked={t["terminal"] for t in threads.public(wid,client)}
+        tabs=[t for t in tabs if t["terminal_id"] not in linked]
         if tabs:
             return web.json_response({"terminal_id":tabs[-1]["terminal_id"]})
         path = "/v1/workspaces/" + wid
@@ -337,6 +409,12 @@ for method, path, handler in [
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/file-status", manage),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}", conversation),
+    ("GET", "/manage/{ws:ws_[0-9a-f]+}/chat-list/{client:codex|claude|agy}", chat_list),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat-list/{client:codex|claude|agy}", chat_list),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat-list/{client:codex|claude|agy}/sync", chat_list),
+    ("GET", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}", conversation),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}", conversation),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}/{action:sync|reply|terminal|rename}", chat_action),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}", conversation),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes/{entry:[1-9][0-9]{0,17}}", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),

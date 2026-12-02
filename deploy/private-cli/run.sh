@@ -8,6 +8,18 @@ fi
 client=$1
 export ASTRALOPS_WORKSPACE_ID=$2
 shift 2
+install_dir="$(dirname "$(realpath "$0")")"
+if [[ ${ASTRALOPS_CONTAINER_NAME:-} =~ ^astralops-(term_[0-9a-f]+)$ && -f $install_dir/threads.py ]]; then
+  terminal_id=${BASH_REMATCH[1]}
+  target=$(python3 "$install_dir/threads.py" "$ASTRALOPS_WORKSPACE_ID" "$client" "$terminal_id")
+  if [[ -n $target ]]; then
+    case "$client" in
+      codex) set -- resume "$target" ;;
+      claude) set -- --resume "$target" ;;
+      agy) set -- --conversation "$target" ;;
+    esac
+  fi
+fi
 case "$client" in
   codex) args=(-c 'mcp_servers.astralops_remote.command="socat"' -c 'mcp_servers.astralops_remote.args=["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]') ;;
   claude)
@@ -52,14 +64,15 @@ entrypoint=$client
 case "$client" in
   agy)
     mkdir -p "$profile/.gemini/config"
-    if [[ -n ${ASTRALOPS_CHAT_RUN:-} ]]; then
-      entrypoint=sh
-      args=(-c 'exec agy --disable-slash-commands --print="$(cat)"')
-    fi
     client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/profile/.gemini/config/mcp_config.json,readonly") ;;
   claude)
     client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/work/.mcp.json,readonly") ;;
 esac
+if [[ ${ASTRALOPS_NATIVE_MODE:-} =~ ^(list|read|turn)$ ]]; then
+  client_mount+=(--mount "type=bind,src=$install_dir/native.cjs,dst=/native.cjs,readonly")
+  entrypoint=node
+  args=(--max-old-space-size=192 /native.cjs "$client" "$ASTRALOPS_NATIVE_MODE")
+fi
 container_name=()
 if [[ -n ${ASTRALOPS_CONTAINER_NAME:-} ]]; then container_name=(--name "$ASTRALOPS_CONTAINER_NAME"); fi
 service_label=()

@@ -6,7 +6,9 @@ import { FilePatch } from "./VpsHistory";
 
 export const clientNames: Record<PrivateCLI,string> = { codex:"Codex", claude:"Claude Code", agy:"Antigravity" };
 export type ChangedFile = { path:string; revision:number };
-type Turn = { id:number; stamp:string; prompt:string; answer:string; status:"running"|"done"|"failed";
+type Question={id:string;title:string;options:{label:string;value:string;description:string}[];multi:boolean;free:boolean;secret:boolean};
+type Interaction={ticket:string;title:string;questions:Question[];detail:string};
+type Turn = { id:number; stamp:string; prompt:string; answer:string; status:"running"|"done"|"failed";interaction?:Interaction;
   code:string; files:ChangedFile[]; more_files:boolean };
 type Page = { items:Turn[]; more:boolean };
 type Draft = {text:string; key:string};
@@ -38,7 +40,28 @@ function RecordedPatch({id,file}:{id:string;file:ChangedFile}) {
   </div>;
 }
 
-const Exchange = memo(function Exchange({turn,id,name,terminal}:{turn:Turn;id:string;name:string;terminal:()=>void}) {
+function InteractionForm({card,base}:{card:Interaction;base:string}){
+  const [answers,setAnswers]=useState<Record<string,string[]>>({}),[error,setError]=useState(""),[sent,setSent]=useState(false);
+  const busy=useRef(false);
+  function choose(q:Question,value:string){setAnswers(old=>({...old,[q.id]:q.multi?(old[q.id]?.includes(value)?old[q.id].filter(v=>v!==value):[...(old[q.id]||[]),value]):[value]}));}
+  async function reply(skip:boolean){
+    if(busy.current)return;busy.current=true;setSent(true);
+    try{await request(base+"/reply","POST",{ticket:card.ticket,skip,answers:skip?{}:answers});}
+    catch(e){busy.current=false;setSent(false);setError(String(e));}
+  }
+  return <form className="chat-interaction" onSubmit={e=>{e.preventDefault();void reply(false);}}>
+    <strong>{card.title}</strong>{card.detail && <pre>{card.detail}</pre>}
+    {card.questions.map(q=><fieldset key={q.id} disabled={sent}><legend>{q.title}</legend>
+      {q.options.map(o=><label key={o.value}><input type={q.multi?"checkbox":"radio"} name={card.ticket+q.id}
+        checked={answers[q.id]?.includes(o.value)||false} onChange={()=>choose(q,o.value)}/><span>{o.label}{o.description && <small>{o.description}</small>}</span></label>)}
+      {q.free && <input aria-label={q.options.length?"Свой ответ":q.title} placeholder="Ваш ответ" type={q.secret?"password":"text"}
+        autoComplete="off" maxLength={4096} onChange={e=>{const v=e.target.value;setAnswers(s=>({...s,[q.id]:v?[v]:[]}));}}/>}
+    </fieldset>)}
+    <div><button disabled={sent || card.questions.some(q=>!answers[q.id]?.length)}>{sent?"Ответ отправлен":"Отправить выбор"}</button>
+      <button type="button" disabled={sent} onClick={()=>void reply(true)}>Пропустить</button></div>{error && <p role="alert">{error}</p>}
+  </form>;
+}
+const Exchange = memo(function Exchange({turn,id,name,terminal,base}:{turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
   const [all,setAll]=useState(false);
   const time=new Date(turn.stamp);
   return <article className="chat-exchange">
@@ -46,7 +69,7 @@ const Exchange = memo(function Exchange({turn,id,name,terminal}:{turn:Turn;id:st
       <p>{turn.prompt}</p></div>
     <div className="chat-answer" data-state={turn.status}><div className="chat-byline"><span className="agent-glyph"><MessageSquare size={13}/></span>{name}
       {turn.status==="done" && <Check size={13} aria-label="Задача завершена"/>}</div>
-      {turn.status==="running" ? <div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
+      {turn.status==="running" ? turn.interaction?<InteractionForm key={turn.interaction.ticket} base={base} card={turn.interaction}/>:<div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
         turn.status==="failed" ? <p role="alert">{turn.answer}</p> :
         <div className="chat-markdown"><Suspense fallback={<p>{turn.answer}</p>}>
           <Markdown skipHtml allowedElements={["p","strong","em","ul","ol","li","pre","code","blockquote","h1","h2","h3","h4","br","hr"]} unwrapDisallowed>{turn.answer}</Markdown>
@@ -60,12 +83,12 @@ const Exchange = memo(function Exchange({turn,id,name,terminal}:{turn:Turn;id:st
   </article>;
 });
 
-export function ProjectChat({id,client,selectClient,terminal,changed}:{
-  id:string;client:PrivateCLI;selectClient:(c:PrivateCLI)=>void;terminal:()=>void;
+export function ProjectChat({id,client,thread,revision,inTerminal,terminal,changed}:{
+  id:string;client:PrivateCLI;thread:string;revision:number;inTerminal:boolean;terminal:()=>void;
   changed:(files:ChangedFile[])=>void;
 }) {
-  const base=`/manage/${id}/chat/${client}`;
-  const draftKey="astralops.draft."+id+"."+client;
+  const base=`/manage/${id}/chat/${client}/${thread}`;
+  const draftKey="astralops.draft."+id+"."+client+"."+thread;
   const [draft,setDraft]=useState(()=>loadDraft(draftKey));
   const [turns,setTurns]=useState<Turn[]>([]);
   const [more,setMore]=useState(false);
@@ -81,8 +104,10 @@ export function ProjectChat({id,client,selectClient,terminal,changed}:{
   const pending=useRef(false);
   const alive=useRef(true);
   const stamp=useRef("");
+  const lastSync=useRef(revision);
   const name=clientNames[client];
   const running=turns.at(-1)?.status==="running";
+  const awaiting=running && !!turns.at(-1)?.interaction;
   useEffect(()=>{alive.current=true; return ()=>{alive.current=false;};},[]);
   useEffect(()=>{
     try { if(draft.text) sessionStorage.setItem(draftKey,JSON.stringify(draft)); else sessionStorage.removeItem(draftKey); } catch {}
@@ -95,10 +120,11 @@ export function ProjectChat({id,client,selectClient,terminal,changed}:{
       clearTimeout(timer);
       reading=true;
       const last=latest.current;
-      const after=last ? last.id-(last.status==="running"?1:0) : 0;
+      const after=last ? last.id-(last.status==="running" || lastSync.current!==revision?1:0) : 0;
       try {
         const page=await request<Page>(base+"?after="+after);
         if(!active) return;
+        lastSync.current=revision;
         if(!last || page.more) setMore(page.more);
         if(page.items.length){
           latest.current=page.items.at(-1);
@@ -117,7 +143,7 @@ export function ProjectChat({id,client,selectClient,terminal,changed}:{
     void read();
     document.addEventListener("visibilitychange",read);
     return ()=>{active=false;clearTimeout(timer);document.removeEventListener("visibilitychange",read);};
-  },[base,changed,refresh]);
+  },[base,changed,refresh,revision]);
   useEffect(()=>{
     if(atBottom.current && scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight;
   },[turns]);
@@ -135,7 +161,7 @@ export function ProjectChat({id,client,selectClient,terminal,changed}:{
     finally{if(alive.current)setOlder(false);}
   }
   async function submit(){
-    if(!ready || pending.current || running || !draft.text.trim()) return;
+    if(!ready || inTerminal || pending.current || running || !draft.text.trim()) return;
     pending.current=true;setSending(true);setSendError("");
     try{
       await request(base,"POST",{request:draft.key,prompt:draft.text.trim()});
@@ -149,7 +175,7 @@ export function ProjectChat({id,client,selectClient,terminal,changed}:{
     <div className="chat-scroll" ref={scroll} onScroll={e=>{const el=e.currentTarget;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;}}>
       <div className="chat-column">
         {more && <button className="chat-older" disabled={older} onClick={()=>void loadOlder()}>Предыдущие сообщения</button>}
-        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} terminal={terminal}/>)}
+        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} terminal={terminal} base={base}/>)}
         {!turns.length && <div className="chat-empty"><span className="empty-glyph"><MessageSquare size={22}/></span>
           <h2>{ready?"Что сделаем в проекте?":readError?"Чат недоступен":"Загружаем переписку…"}</h2>
           {ready && <p>Поставьте задачу агенту. Его правки появятся в дереве файлов.</p>}</div>}
@@ -157,14 +183,14 @@ export function ProjectChat({id,client,selectClient,terminal,changed}:{
     </div>
     <form className="chat-composer" onSubmit={e=>{e.preventDefault();void submit();}}>
       {(readError || sendError) && <p role="alert">{sendError || readError}</p>}
-      <textarea aria-label="Задача агенту" placeholder={`Напишите задачу для ${name}…`} value={draft.text}
+      <textarea aria-label="Задача агенту" placeholder={awaiting?"Черновик следующего сообщения…":`Напишите задачу для ${name}…`} value={draft.text}
         maxLength={8000} disabled={sending} rows={2}
         onChange={e=>setDraft({text:e.target.value,key:crypto.randomUUID()})}
         onKeyDown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void submit();}}}/>
-      <div className="composer-bar"><label><span>Агент</span><select aria-label="Агент чата" value={client} disabled={sending}
-        onChange={e=>selectClient(e.target.value as PrivateCLI)}>{Object.entries(clientNames).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+      <div className="composer-bar">{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLFormElement>(".chat-interaction");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
+        <span>{inTerminal?"Завершите связанный терминал, чтобы писать в чате":name}</span>}
         <small title="Enter отправляет сообщение, Shift+Enter добавляет строку">Shift+Enter · новая строка</small>
-        <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
+        <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || inTerminal || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
       </div>
     </form>
   </section>;

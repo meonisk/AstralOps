@@ -17,7 +17,8 @@ import { FileTree, FilePreview, type FileTab } from "./VpsExplorer";
 import { Connect } from "./VpsConnect";
 import { ProjectHistory } from "./VpsHistory";
 import { ProjectTools, request } from "./VpsProjects";
-import { ProjectChat, clientNames as clients, type ChangedFile } from "./VpsChat";
+import { clientNames as clients, type ChangedFile } from "./VpsChat";
+import { Conversations } from "./VpsConversations";
 
 const hosted = location.protocol === "https:";
 const token = hosted
@@ -301,7 +302,7 @@ function Console() {
     }
   }, [project?.id, file, fileTab, pane, tab?.terminal_id, client]);
   const [operation, setOperation] = useState("");
-  async function launch(resume = false) {
+  async function launch(resume = false, thread?:string) {
     if (!project || busy) return;
     setBusy(true);
     setError("");
@@ -313,7 +314,7 @@ function Console() {
       }
       const result = resume
         ? await request<{ terminal_id: string }>(
-            "/manage/" + project.id + "/resume/" + client,
+            thread ? "/manage/"+project.id+"/chat/"+client+"/"+thread+"/terminal" : "/manage/" + project.id + "/resume/" + client,
             "POST",
           )
         : await api.terminal.createWorkspaceTerminal(project.id, client);
@@ -363,7 +364,7 @@ function Console() {
           <dl>
             <dt><FolderClosed size={16}/>Проекты</dt><dd>Выберите проект слева. Ctrl+K переводит фокус в поиск. Потяните границу панели, чтобы увидеть длинные имена.</dd>
             <dt><FileCode2 size={16}/>Файлы проекта</dt><dd>Название папки раскрывает ветку, стрелка справа открывает папку отдельно. Щелчок по файлу с меткой открывает разницу. «Содержимое» показывает текущий текст.</dd>
-            <dt><MessageSquare size={16}/>Чат</dt><dd>Выберите агента под полем задачи. Enter отправляет сообщение, Shift+Enter добавляет строку. Нажмите имя файла под ответом, чтобы увидеть правку этой задачи.</dd>
+            <dt><MessageSquare size={16}/>Чаты</dt><dd>Выберите агента и переписку над сообщениями. «Новый чат» начинает отдельный разговор. На вопрос или запрос разрешения ответьте в карточке агента. «Этот чат в CLI» открывает сохранённый разговор в терминале.</dd>
             <dt><History size={16}/>Изменения файлов</dt><dd>Открывает журнал всего проекта. Чтобы оставить в дереве только пути с правками, выберите «Изменённые» над деревом.</dd>
             <dt><TerminalSquare size={16}/>Терминалы</dt><dd>Выберите агента и нажмите «Новый приватный сеанс». Кнопки с именами агентов переключают открытые сеансы. «Завершить сеанс» останавливает выбранный.</dd>
             <dt><Box size={16}/>Файлы и окружение</dt><dd>Здесь доступны действия для ресурса проекта. У контейнера на VPS можно управлять запуском и загружать файлы, у общей папки — открыть управление на предоставляющем ПК.</dd>
@@ -452,7 +453,7 @@ function Console() {
               {project && !adding && (
                 <div className="project-title">
                   <div><h1>{project.name}</h1><small>Окружение · {source(project)}</small></div>
-                  {hosted && <button className="open-terminal" disabled={busy} aria-pressed={pane==="terminal"} onClick={()=>{setPane("terminal");void launch(true);}}><TerminalSquare size={15}/> Открыть терминал</button>}
+                  {hosted && <button className="open-terminal" disabled={busy} aria-pressed={pane==="terminal"} onClick={()=>{setPane("terminal");if(!tabs.length)void launch(true);}}><TerminalSquare size={15}/> Терминалы{tabs.length?" · "+tabs.length:""}</button>}
                 </div>
               )}
               {adding && (
@@ -500,8 +501,8 @@ function Console() {
                       </button>
                     )}
                   </nav>
-                  {pane==="chat" && hosted && <ProjectChat key={project.id+":"+client} id={project.id} client={client} selectClient={chooseClient}
-                    changed={onTaskFiles} terminal={()=>{setPane("terminal");void launch(true);}}/>}
+                  {pane==="chat" && hosted && <Conversations key={project.id+":"+client} id={project.id} client={client} selectClient={chooseClient}
+                    changed={onTaskFiles} terminal={thread=>launch(true,thread)}/>}
                   {pane === "history" && <ProjectHistory key={project.id} id={project.id} />}
                   {pane === "settings" && (
                     <ProjectTools
@@ -562,7 +563,7 @@ function Console() {
                         aria-pressed={t === tab}
                         onClick={() => setSelectedTab(t.terminal_id)}
                       >
-                        {clients[t.shell as PrivateCLI]} · {i + 1}
+                        {clients[t.shell as PrivateCLI]} · {(t as typeof t & {chat_title?:string}).chat_title || (i + 1)}
                       </button>
                     ))}
                     {tab && (
