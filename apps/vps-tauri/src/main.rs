@@ -32,6 +32,7 @@ fn fill_login(win: tauri::WebviewWindow, origin: String) {
 function ReadSecret($n){$p=Join-Path $env:ASTRALOPS_PROFILE ($n+'.dpapi'); if(Test-Path -LiteralPath $p){[net.networkcredential]::new('',(Get-Content -LiteralPath $p|ConvertTo-SecureString)).Password}else{''}}
 @{password=(ReadSecret 'portal');setup=(ReadSecret 'portal-setup')} | ConvertTo-Json -Compress"#;
         let Ok(out) = std::process::Command::new("powershell.exe")
+            .env_remove("PSModulePath")
             .env("ASTRALOPS_PROFILE", secrets)
             .creation_flags(0x08000000)
             .args(["-NoProfile", "-NonInteractive", "-Command", script])

@@ -2,12 +2,10 @@
 import base64
 import hashlib
 import ipaddress
-import json
 import os
 from pathlib import Path
 import re
 import shlex
-import subprocess
 import sys
 import threading
 import time
@@ -167,16 +165,40 @@ def install(ip, username, password, ask, status):
 def protect(ip, credentials):
     folder = BASE / "servers" / ip
     folder.mkdir(parents=True, exist_ok=True)
-    script = """$ErrorActionPreference='Stop'
-$d=[Console]::In.ReadToEnd() | ConvertFrom-Json
-foreach($name in 'portal','portal-setup'){
- $v=ConvertTo-SecureString $d.$name -AsPlainText -Force
- $v | ConvertFrom-SecureString | Set-Content -LiteralPath (Join-Path $d.folder ($name+'.dpapi'))
-}"""
-    subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
-                   input=json.dumps({"folder":str(folder),"portal":credentials[0],"portal-setup":credentials[1]}),
-                   text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
+    import ctypes
+    from ctypes import wintypes
+    import tempfile
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    encrypt = ctypes.WinDLL("crypt32", use_last_error=True).CryptProtectData
+    encrypt.argtypes = [ctypes.POINTER(Blob), wintypes.LPCWSTR, ctypes.POINTER(Blob),
+                        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    encrypt.restype = wintypes.BOOL
+    free = ctypes.WinDLL("kernel32").LocalFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = ctypes.c_void_p
+    # PowerShell's SecureString reader expects hex-encoded user-scope DPAPI over UTF-16LE.
+    for name, value in (("portal-setup", credentials[1]), ("portal", credentials[0])):
+        raw = value.encode("utf-16le")
+        buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
+        output = Blob()
+        try:
+            if not encrypt(ctypes.byref(Blob(len(raw), buf)), None, None, None, None, 1, ctypes.byref(output)):
+                raise RuntimeError(f"Windows не смогла защитить данные входа (DPAPI {ctypes.get_last_error()}).")
+            encrypted = ctypes.string_at(output.data, output.size).hex()
+        finally:
+            ctypes.memset(buf, 0, len(raw))
+            if output.data:
+                free(output.data)
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+            tmp.write(encrypted.encode("ascii"))
+        path = Path(tmp.name)
+        try:
+            path.replace(folder / (name + ".dpapi"))
+        finally:
+            path.unlink(missing_ok=True)
 
 
 def password_field(row, message):
