@@ -140,6 +140,17 @@ def install(ip, username, password, ask, status):
                     raise RuntimeError(install_error(log, str(failure))) from failure
             finally:
                 remote(client, "rm -rf -- " + shlex.quote(stage))
+        if username == "root" or state != b"active":
+            status("Проверяем доступ службы к странице проектов…")
+            check = (
+                'cd /opt/astralops/web && test -f vps.html && '
+                'test -d assets && chmod 755 . assets && '
+                'chmod 644 vps.html && '
+                r'find assets -maxdepth 1 -type f \( -name "*.js" -o -name "*.css" \) -exec chmod 644 {} + && '
+                'runuser -u astralops -- head -c 1 vps.html >/dev/null'
+            )
+            remote(client, sudo + "sh -c " + shlex.quote(check), auth,
+                   action="Восстановление доступа к файлам панели")
         status("Проверяем защищённый вход на VPS…")
         origin = "https://" + ip + ":9443"
         for attempt in range(45):
