@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import "@xterm/xterm/css/xterm.css";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PrivateCLI } from "@astralops/protocol";
 import type { CoreClient } from "../api";
 import { TerminalViewerController, type TerminalViewerHealth } from "../terminalViewer";
 import type { FileListResponse, HealthResponse, PanelTabKind, TerminalTab as HostTerminalTab, Workspace } from "../types";
@@ -40,6 +41,7 @@ export function RightPanel({ api, health, open, terminalTabs = [], width, worksp
   const [tabs, setTabs] = useState<PanelTab[]>([]);
   const contentOrderRef = useRef<string[]>([]);
   const [activeTabId, setActiveTabId] = useState("");
+  const [launchError, setLaunchError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [liveWidth, setLiveWidth] = useState(width);
@@ -188,7 +190,7 @@ export function RightPanel({ api, health, open, terminalTabs = [], width, worksp
     setMenuOpen(false);
   }
 
-  async function createHostTerminalTab(): Promise<void> {
+  async function createHostTerminalTab(privateCLI?: PrivateCLI): Promise<void> {
     if (!api || !workspace?.id) {
       setMenuOpen(false);
       return;
@@ -199,14 +201,15 @@ export function RightPanel({ api, health, open, terminalTabs = [], width, worksp
     terminalCreateInFlightRef.current.add(workspaceID);
     setCreatingTerminalWorkspaceIds((current) => new Set([...current, workspaceID]));
     try {
-      const opened = await api.terminal.createWorkspaceTerminal(workspaceID);
+      setLaunchError("");
+      const opened = await api.terminal.createWorkspaceTerminal(workspaceID, privateCLI);
       pendingActiveTerminalIdRef.current = opened.terminal_id;
       if (openTerminalTabsRef.current.some((tab) => tab.terminal_id === opened.terminal_id)) {
         setActiveTabId(terminalPanelTabID(opened.terminal_id));
         pendingActiveTerminalIdRef.current = "";
       }
     } catch (error) {
-      console.warn("terminal create failed", error);
+      setLaunchError(error instanceof Error ? error.message : String(error));
     } finally {
       terminalCreateInFlightRef.current.delete(workspaceID);
       setCreatingTerminalWorkspaceIds((current) => {
@@ -299,7 +302,7 @@ export function RightPanel({ api, health, open, terminalTabs = [], width, worksp
             <Plus size={17} strokeWidth={2} />
           </button>
           {menuOpen ? (
-            <div className="absolute left-0 top-9 z-30 w-36 rounded-lg border border-black/10 bg-white/80 p-1 shadow-[0_18px_45px_rgba(0,0,0,0.12),0_2px_8px_rgba(0,0,0,0.06)] backdrop-blur-xl">
+            <div className="absolute right-0 top-9 z-30 w-52 rounded-lg border border-black/10 bg-white/80 p-1 shadow-[0_18px_45px_rgba(0,0,0,0.12),0_2px_8px_rgba(0,0,0,0.06)] backdrop-blur-xl">
               {terminalAvailable ? (
                 <PanelMenuButton
                   disabled={creatingTerminalForWorkspace}
@@ -308,12 +311,19 @@ export function RightPanel({ api, health, open, terminalTabs = [], width, worksp
                   onClick={() => addTab("terminal")}
                 />
               ) : null}
+              {terminalAvailable && workspace?.target === "ssh" && (["codex", "claude", "agy"] as const).map((client) => (
+                <PanelMenuButton key={client} disabled={creatingTerminalForWorkspace}
+                  icon={<TerminalSquare size={16}/>}
+                  label={t("desktop:panels.privateCli", {client: {codex:"Codex",claude:"Claude Code",agy:"Antigravity"}[client]})}
+                  onClick={() => void createHostTerminalTab(client)}/>
+              ))}
               <PanelMenuButton icon={<Folder size={16} strokeWidth={1.8} />} label={t("desktop:panels.fileBrowser")} onClick={() => addTab("files")} />
             </div>
           ) : null}
         </div>
       </div>
 
+      {launchError && <p role="alert" className="px-3 text-sm text-red-600">{launchError}</p>}
       <div className="min-h-0 flex-1 overflow-hidden">
         {tabs.length === 0 ? (
           <PanelMessage title={t("desktop:panels.noTabs")} body={t("desktop:panels.addTerminalOrFile")} />
@@ -511,7 +521,7 @@ function FilesTab({ api, workspace }: { api: CoreClient | null; workspace: Works
   );
 }
 
-function TerminalTab({
+export function TerminalTab({
   active,
   api,
   onReady,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,31 @@ type mcpMessage struct {
 }
 
 func runClaudeRemoteMCPHelper(args []string) bool {
+	if len(args) > 0 && args[0] == "workspace-mcp-listen" {
+		if len(args) != 3 {
+			fmt.Fprintln(os.Stderr, "expected workspace ID and Unix socket path")
+			os.Exit(2)
+		}
+		listener, err := net.Listen("unix", args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer listener.Close()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				if err := runWorkspaceMCP(args[1:2], c, c); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			}(conn)
+		}
+	}
 	if len(args) == 0 || (args[0] != "claude-remote-mcp" && args[0] != "workspace-mcp") {
 		return false
 	}

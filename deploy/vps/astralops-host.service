@@ -1,0 +1,26 @@
+[Unit]
+Description=AstralOps private CLI Host
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=astralops
+Group=astralops
+SupplementaryGroups=docker
+WorkingDirectory=/var/lib/astralops
+Environment=HOME=/var/lib/astralops
+Environment=ASTRALOPS_PRIVATE_CLI_LAUNCHER=/opt/astralops/run.sh
+Environment=ASTRALOPS_WEB_DIR=/opt/astralops/web
+Environment=ASTRALOPS_PROXY_AGENT=/opt/astralops/proxy-agent
+Environment=ASTRALOPS_SERVICE_TAG=astralops-vps
+ExecStart=/opt/astralops/astralopsd
+ExecStopPost=/opt/astralops/stop-clients.sh
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

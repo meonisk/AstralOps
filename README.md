@@ -18,6 +18,8 @@ It is a desktop workbench for Claude Code, Codex, and future coding agents. What
 
 For a containerized Linux target shared by Codex, Claude Code and Antigravity CLI, see the [isolated SSH workspace guide](deploy/ssh-workspace/README.md).
 
+For a headless Linux VPS, use the [offline install and browser console](deploy/vps/README.md). Select a project and launch Codex, Claude Code or Antigravity in a private terminal.
+
 ## How It Works
 
 Suppose you want to debug a bug on a remote Linux server with Claude Code:

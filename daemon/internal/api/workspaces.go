@@ -92,6 +92,13 @@ func (h *WorkspacesHandler) HandleWorkspaceAction(w http.ResponseWriter, r *http
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
+	case action == "private-cli" && len(parts) == 3 && parts[2] != "" && r.Method == http.MethodPost:
+		result, err := h.Terminals.OpenTerminal(r.Context(), protocol.TerminalOpenParams{WorkspaceID: workspaceID, PrivateCLI: parts[2]})
+		if err != nil {
+			writeActionError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, result)
 	case action == "terminal" && len(parts) == 2 && r.Method == http.MethodPost:
 		open, err := h.Terminals.OpenLegacyWorkspaceTerminal(r.Context(), protocol.WorkspaceReferenceParams{WorkspaceID: workspaceID})
 		if err != nil {

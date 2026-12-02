@@ -2981,12 +2981,14 @@ enum GeneratedProtocol {
   }
 
   struct TerminalOpenParams: Codable, Equatable {
+    var privateCli: String?
     var workspaceId: String
     var cwd: String?
     var cols: Int?
     var rows: Int?
 
     enum CodingKeys: String, CodingKey {
+      case privateCli = "private_cli"
       case workspaceId = "workspace_id"
       case cwd
       case cols

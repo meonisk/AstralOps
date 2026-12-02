@@ -18,7 +18,6 @@ case "$client" in
 esac
 export ASTRALOPS_HELPER
 ASTRALOPS_HELPER=$(command -v "${ASTRALOPS_HELPER:-astralopsd}")
-command -v socat >/dev/null
 umask 077
 bridge=$(mktemp -d)
 profile="${XDG_DATA_HOME:-$HOME/.local/share}/astralops-cli/$client/$ASTRALOPS_WORKSPACE_ID"
@@ -27,7 +26,7 @@ cat > "$bridge/mcp.json" <<'JSON'
 {"mcpServers":{"astralops_remote":{"command":"socat","args":["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]}}}
 JSON
 # The accepted connection is bound to the workspace chosen by the operator.
-socat "UNIX-LISTEN:$bridge/mcp.sock,mode=0600,fork" 'SYSTEM:exec "$ASTRALOPS_HELPER" workspace-mcp "$ASTRALOPS_WORKSPACE_ID"' &
+"$ASTRALOPS_HELPER" workspace-mcp-listen "$ASTRALOPS_WORKSPACE_ID" "$bridge/mcp.sock" &
 broker=$!
 cleanup() {
   kill "$broker" 2>/dev/null || true
@@ -52,7 +51,11 @@ case "$client" in
   claude)
     client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/work/.mcp.json,readonly") ;;
 esac
-docker run --rm -i "${tty[@]}" --user "$(id -u):$(id -g)" --cap-drop ALL \
+container_name=()
+if [[ -n ${ASTRALOPS_CONTAINER_NAME:-} ]]; then container_name=(--name "$ASTRALOPS_CONTAINER_NAME"); fi
+service_label=()
+if [[ -n ${ASTRALOPS_SERVICE_TAG:-} ]]; then service_label=(--label "org.astralops.service=$ASTRALOPS_SERVICE_TAG"); fi
+docker run "${service_label[@]}" "${container_name[@]}" --rm -i "${tty[@]}" --user "$(id -u):$(id -g)" --cap-drop ALL \
   --security-opt no-new-privileges --read-only --tmpfs /tmp:mode=1777 \
   --mount "type=bind,src=$profile,dst=/profile" --env HOME=/profile \
   --mount "type=bind,src=$bridge,dst=/bridge,readonly" \

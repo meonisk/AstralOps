@@ -2,11 +2,15 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/oines/astralops/daemon/internal/api"
 )
 
 func (a *app) registerRoutes(mux *http.ServeMux) {
+	if dir := os.Getenv("ASTRALOPS_WEB_DIR"); dir != "" {
+		mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(http.Dir(dir))))
+	}
 	mux.HandleFunc("/v1/health", a.handleHealth)
 	mux.HandleFunc("/v1/control/ws", a.handleControlWS)
 	mux.HandleFunc("/v1/host", a.auth(a.handleHost))

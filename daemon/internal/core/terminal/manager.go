@@ -113,8 +113,9 @@ type terminalSession struct {
 	retentionTimer     *time.Timer
 	retentionUntil     time.Time
 
-	localCmd *exec.Cmd
-	localPTY *os.File
+	privateCleanup func()
+	localCmd       *exec.Cmd
+	localPTY       *os.File
 
 	sshWorkspace    *protocol.Workspace
 	sshUnsubscribe  func()
@@ -194,6 +195,9 @@ func (m *Manager) Open(ctx context.Context, controllerDeviceID string, params te
 		return terminalOpenResult{}, apperrors.New(http.StatusNotFound, "workspace_not_found", "workspace not found")
 	}
 	cols, rows := terminalSize(params.Cols, params.Rows)
+	if params.PrivateCLI != "" {
+		return m.openPrivateCLI(ctx, ws, params.PrivateCLI, cols, rows)
+	}
 	switch ws.Target {
 	case "local":
 		return m.openLocal(ctx, controllerDeviceID, ws, params.CWD, cols, rows)
@@ -216,11 +220,15 @@ func (m *Manager) openLocal(_ context.Context, controllerDeviceID string, ws pro
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = cwd
 	cmd.Env = terminalEnv(os.Environ())
+	session := newTerminalSession(ws.ID, ws.Agent, ws.Target, displayCWD, filepath.Base(shell))
+	return m.startHostPTY(ws, session, cmd, cols, rows)
+}
+
+func (m *Manager) startHostPTY(ws protocol.Workspace, session *terminalSession, cmd *exec.Cmd, cols, rows uint16) (terminalOpenResult, error) {
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: rows, Cols: cols})
 	if err != nil {
 		return terminalOpenResult{}, err
 	}
-	session := newTerminalSession(ws.ID, ws.Agent, ws.Target, displayCWD, filepath.Base(shell))
 	session.localCmd = cmd
 	session.localPTY = ptmx
 	m.register(session)
@@ -852,6 +860,9 @@ func (s *terminalSession) close(ctx context.Context, manager *Manager, reason st
 		if localCmd != nil && localCmd.Process != nil {
 			_, _ = localCmd.Process.Wait()
 		}
+		if s.privateCleanup != nil {
+			s.privateCleanup()
+		}
 		closeViewersAfterFrame(closedFrame, viewers)
 		manager.Emit(protocol.AstralEvent{WorkspaceID: s.workspaceID, Agent: s.agent, Kind: "control.terminal.closed", Normalized: protocol.EventNormalized("control.terminal.closed", s.lifecycle(reason))})
 	})
@@ -881,6 +892,9 @@ func (s *terminalSession) markClosed(manager *Manager, reason string) {
 		}
 		if localCmd != nil && localCmd.Process != nil {
 			_, _ = localCmd.Process.Wait()
+		}
+		if s.privateCleanup != nil {
+			s.privateCleanup()
 		}
 		closeViewersAfterFrame(closedFrame, viewers)
 		manager.Emit(protocol.AstralEvent{WorkspaceID: s.workspaceID, Agent: s.agent, Kind: "control.terminal.closed", Normalized: protocol.EventNormalized("control.terminal.closed", s.lifecycle(reason))})

@@ -1,3 +1,4 @@
+import type { PrivateCLI } from "@astralops/protocol";
 import type { HostControllerClient } from "@astralops/controller-client";
 import type {
   AstralEvent,
@@ -142,7 +143,7 @@ export type TerminalOpenOptions = {
 };
 
 export interface TerminalClient {
-  createWorkspaceTerminal(workspaceId: string): Promise<TerminalOpenResult>;
+  createWorkspaceTerminal(workspaceId: string, privateCLI?: PrivateCLI): Promise<TerminalOpenResult>;
   openWorkspaceTerminal(workspaceId: string, handlers: TerminalHandlers, options?: TerminalOpenOptions): TerminalConnection;
   closeWorkspaceTerminal(workspaceId: string, terminalId: string): Promise<TerminalAckResult>;
 }
@@ -1031,9 +1032,9 @@ class RemoteCoreClient extends LocalCoreClient {
 class LocalTerminalClient implements TerminalClient {
   constructor(private readonly channel: ControlChannel) {}
 
-  createWorkspaceTerminal(workspaceId: string): Promise<TerminalOpenResult> {
+  createWorkspaceTerminal(workspaceId: string, privateCLI?: PrivateCLI): Promise<TerminalOpenResult> {
     logClientEvent("terminal.create.start", { workspace_id: workspaceId });
-    return this.channel.request("POST", `/v1/workspaces/${workspaceId}/terminal`, {});
+    return this.channel.request("POST", `/v1/workspaces/${workspaceId}/${privateCLI ? `private-cli/${privateCLI}` : "terminal"}`, {});
   }
 
   openWorkspaceTerminal(workspaceId: string, handlers: TerminalHandlers, options: TerminalOpenOptions = {}): TerminalConnection {

@@ -506,6 +506,9 @@ func (s *remoteControlService) dispatchControlAction(ctx context.Context, req Co
 		if err := decodeControlParams(req.Params, &params); err != nil {
 			return nil, err
 		}
+		if params.PrivateCLI != "" && !trustGrantAllows(grant, string(CapabilityCoreControl)) {
+			return nil, newActionError(http.StatusForbidden, "capability_denied", "private CLI requires project control")
+		}
 		return s.terminalService().OpenForController(ctx, req.ControllerDeviceID, params)
 	case ControlActionTerminalList:
 		return s.terminalService().List(ctx)

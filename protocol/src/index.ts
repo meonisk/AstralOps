@@ -849,7 +849,10 @@ export type WorkspaceExecResult = {
   failure?: string;
 };
 
+export type PrivateCLI = "codex" | "claude" | "agy";
+
 export type TerminalOpenParams = {
+  private_cli?: PrivateCLI;
   workspace_id: string;
   cwd?: string;
   cols?: number;

@@ -1,0 +1,108 @@
+.vps-console {
+  min-height: 100dvh;
+  padding: 24px clamp(16px, 4vw, 64px);
+  background: #101719;
+  color: #e4ebeb;
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
+}
+.vps-console header,
+.console-controls,
+.console-tabs,
+.vps-console header span,
+.launch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vps-console header {
+  padding-bottom: 18px;
+  border-bottom: 1px solid #364344;
+}
+.vps-console header span {
+  font-size: 22px;
+  font-weight: 650;
+}
+.vps-console header small {
+  color: #8dbbb5;
+  font: 13px monospace;
+}
+.console-controls {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  padding: 24px 0;
+}
+.vps-console label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: #bbcbca;
+}
+.vps-console select,
+.vps-console input,
+.vps-console button {
+  border: 1px solid #526362;
+  border-radius: 5px;
+  background: #1b282a;
+  color: #f0f5f4;
+  padding: 8px 12px;
+  min-height: 38px;
+}
+.vps-console select {
+  min-width: 145px;
+}
+.vps-console button {
+  cursor: pointer;
+}
+.vps-console button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.vps-console button:focus-visible,
+.vps-console select:focus-visible {
+  outline: 2px solid #90e7cb;
+}
+.vps-console .launch,
+.console-tabs button[aria-pressed="true"] {
+  background: #9eeace;
+  color: #10271f;
+  border-color: #9eeace;
+}
+.console-terminal {
+  border: 1px solid #364344;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.console-tabs {
+  padding: 10px 14px;
+  min-height: 48px;
+  flex-wrap: wrap;
+  background: #1a2426;
+}
+.console-tabs .stop {
+  margin-left: auto;
+}
+.terminal-body {
+  height: clamp(320px, 64dvh, 900px);
+  background: #121719;
+}
+.terminal-body > p,
+.vps-console > p {
+  padding: 24px;
+  color: #c1cece;
+}
+.project-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 18px 0;
+}
+.project-form h2 {
+  width: 100%;
+  font-size: 18px;
+}
+.vps-console [role="alert"] {
+  color: #ffb6a7;
+}

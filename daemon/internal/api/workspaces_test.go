@@ -139,6 +139,14 @@ func TestWorkspacesHandlerTerminalRoutesThroughTerminalCommands(t *testing.T) {
 		t.Fatalf("open params = %#v", terminals.openLegacy)
 	}
 
+	for _, client := range []string{"codex", "claude", "agy"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/workspaces/ws_1/private-cli/"+client, nil)
+		res := httptest.NewRecorder()
+		handler.HandleWorkspaceAction(res, req)
+		if res.Code != http.StatusCreated || terminals.opened.WorkspaceID != "ws_1" || terminals.opened.PrivateCLI != client {
+			t.Fatalf("private launch %s: %d %#v", client, res.Code, terminals.opened)
+		}
+	}
 	closeReq := httptest.NewRequest(http.MethodDelete, "/v1/workspaces/ws_1/terminals/term_1", nil)
 	closeRR := httptest.NewRecorder()
 	handler.HandleWorkspaceAction(closeRR, closeReq)
@@ -272,6 +280,7 @@ func (f *fakeWorkspaceCommands) Exec(context.Context, protocol.WorkspaceExecPara
 }
 
 type fakeTerminalCommands struct {
+	opened      protocol.TerminalOpenParams
 	openLegacy  protocol.WorkspaceReferenceParams
 	openResult  protocol.TerminalOpenResult
 	closeLegacy ports.LegacyWorkspaceTerminalCloseParams
@@ -282,8 +291,9 @@ func (f *fakeTerminalCommands) ListTerminals(context.Context) ([]protocol.Termin
 	return nil, nil
 }
 
-func (f *fakeTerminalCommands) OpenTerminal(context.Context, protocol.TerminalOpenParams) (protocol.TerminalOpenResult, error) {
-	return protocol.TerminalOpenResult{}, nil
+func (f *fakeTerminalCommands) OpenTerminal(_ context.Context, params protocol.TerminalOpenParams) (protocol.TerminalOpenResult, error) {
+	f.opened = params
+	return f.openResult, nil
 }
 
 func (f *fakeTerminalCommands) AttachTerminal(context.Context, protocol.TerminalAttachParams) (protocol.TerminalAttachResult, error) {

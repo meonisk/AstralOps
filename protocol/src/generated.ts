@@ -1275,6 +1275,7 @@ export type TerminalInputParams = {
 };
 
 export type TerminalOpenParams = {
+  private_cli?: string;
   workspace_id: string;
   cwd?: string;
   cols?: number;

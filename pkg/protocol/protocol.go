@@ -601,6 +601,7 @@ type ModelInfo struct {
 }
 
 type TerminalOpenParams struct {
+	PrivateCLI  string `json:"private_cli,omitempty"`
 	WorkspaceID string `json:"workspace_id"`
 	CWD         string `json:"cwd,omitempty"`
 	Cols        uint16 `json:"cols,omitempty"`

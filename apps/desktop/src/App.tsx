@@ -1401,7 +1401,7 @@ export function App(): React.JSX.Element {
       </main>
       <RightPanel
         api={api}
-        health={health}
+        health={activeHostIsLocal ? health : null}
         open={rightPanelOpen}
         terminalTabs={activeWorkspaceTerminalTabs}
         width={rightPanelWidth}

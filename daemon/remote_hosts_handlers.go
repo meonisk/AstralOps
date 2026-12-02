@@ -438,6 +438,8 @@ func (a *app) handleRemoteHostAction(w http.ResponseWriter, r *http.Request) {
 		a.writeRemoteControlResult(w, hostDeviceID, CapabilityCoreControl, ControlActionWorkspaceConnect, map[string]any{"workspace_id": route[1]})
 	case len(route) == 3 && route[0] == "workspaces" && route[2] == "disconnect" && r.Method == http.MethodPost:
 		a.writeRemoteControlResult(w, hostDeviceID, CapabilityCoreControl, ControlActionWorkspaceDisconnect, map[string]any{"workspace_id": route[1]})
+	case len(route) == 4 && route[0] == "workspaces" && route[2] == "private-cli" && route[3] != "" && r.Method == http.MethodPost:
+		a.writeRemoteControlResult(w, hostDeviceID, CapabilityTerminalOpen, ControlActionTerminalOpen, map[string]any{"workspace_id": route[1], "private_cli": route[3]})
 	case len(route) == 3 && route[0] == "workspaces" && route[2] == "terminal" && r.Method == http.MethodPost:
 		a.writeRemoteControlResult(w, hostDeviceID, CapabilityTerminalOpen, ControlActionTerminalOpen, map[string]any{
 			"workspace_id": route[1],

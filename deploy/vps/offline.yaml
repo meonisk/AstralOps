@@ -1,0 +1,7 @@
+services:
+  workspace:
+    image: astralops-ssh-workspace:offline
+    restart: unless-stopped
+  gateway:
+    image: astralops-ssh-gateway:offline
+    restart: unless-stopped
