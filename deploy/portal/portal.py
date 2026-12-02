@@ -1,4 +1,5 @@
 import asyncio
+from urllib.error import URLError, HTTPError
 import subprocess
 import os
 import re
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import aiohttp
 import devices
-from signin import COOKIE, sessions, login, enroll
+from signin import COOKIE, signed_in, forget, login, enroll
 from aiohttp import web
 import projects
 
@@ -22,12 +23,16 @@ async def access(r, handler):
         raise web.HTTPForbidden()
     if r.path in ("/login", "/enroll"):
         return await handler(r)
-    if sessions.get(r.cookies.get(COOKIE), 0) <= time.monotonic():
+    if not signed_in(r.cookies.get(COOKIE)):
         if r.path in ("/", "/ui/vps.html") and r.method == "GET":
             raise web.HTTPFound("/login")
         raise web.HTTPUnauthorized()
     try:
         return await handler(r)
+    except HTTPError as exc:
+        return web.json_response({"code":"core_request_failed","message":"Служба проекта не выполнила операцию. Проверьте состояние окружения."},status=502)
+    except URLError:
+        return web.json_response({"code":"core_unavailable","message":"Служба проектов временно недоступна. Повторите запуск через несколько секунд."},status=503)
     except (TimeoutError, subprocess.TimeoutExpired):
         return web.json_response({"code":"timeout","message":"Компьютер не ответил вовремя. Проверьте подключение."}, status=504)
     except ValueError as exc:
@@ -35,7 +40,7 @@ async def access(r, handler):
 
 
 async def logout(r):
-    sessions.pop(r.cookies.get(COOKIE), None)
+    forget(r.cookies.get(COOKIE))
     res = web.HTTPSeeOther("/login")
     res.del_cookie(COOKIE)
     return res
@@ -157,7 +162,7 @@ async def manage(r):
             return web.json_response(result)
         mode = devices.mode_for(ws)
         if mode != "container" and not action:
-            return web.json_response({"mode":mode})
+            return web.json_response({"mode":mode, "device":ws["ssh"]["endpoint"] if mode=="folder" else ""})
         if action in ("start", "stop"):
             stack, port = projects.stack_for(ws)
             await asyncio.to_thread(projects.compose, stack, port, action)
@@ -168,6 +173,26 @@ async def manage(r):
             data = await fields(r, "url")
             await asyncio.to_thread(projects.clone, ws, data["url"])
         return web.json_response(await asyncio.to_thread(projects.status, ws))
+
+
+# One decision per workspace, including concurrent desktop launches.
+resume_locks = {}
+
+
+async def resume_terminal(r):
+    ws, _ = await workspace(r)
+    client = r.match_info["client"]
+    wid = ws["id"]
+    async with resume_locks.setdefault(wid, asyncio.Lock()):
+        state = await snapshot()
+        tabs = [t for t in (state.get("terminal_tabs") or {}).values()
+                if t.get("workspace_id") == wid and t.get("shell") == client and t.get("status") == "open"]
+        if tabs:
+            return web.json_response({"terminal_id":tabs[-1]["terminal_id"]})
+        path = "/v1/workspaces/" + wid
+        await asyncio.to_thread(projects.core, path + "/connect", {})
+        result = await asyncio.to_thread(projects.core, path + "/private-cli/" + client, {})
+        return web.json_response({"terminal_id":result["terminal_id"]})
 
 
 async def proxy(r):
@@ -201,7 +226,7 @@ async def proxy(r):
                     elif msg.type == aiohttp.WSMsgType.BINARY:
                         await target.send_bytes(msg.data)
             async def session_ended():
-                while sessions.get(r.cookies.get(COOKIE), 0) > time.monotonic():
+                while signed_in(r.cookies.get(COOKIE)):
                     await asyncio.sleep(2)
             tasks = [asyncio.create_task(relay(browser, upstream)), asyncio.create_task(relay(upstream, browser)), asyncio.create_task(session_ended())]
             try:
@@ -226,6 +251,7 @@ for method, path, handler in [
     ("GET", "/manage/ssh-key", ssh_key),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/{action:start|stop|upload|clone}", manage),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/resume/{client:codex|claude|agy}", resume_terminal),
     ("POST", "/v1/workspaces/{ws:ws_[0-9a-f]+}/{action:connect|private-cli/(?:codex|claude|agy)}", proxy),
     ("DELETE", "/v1/workspaces/{ws:ws_[0-9a-f]+}/{action:terminals/term_[0-9a-f]+}", proxy),
     ("GET", "/v1/workspaces/{ws:ws_[0-9a-f]+}/{action:pty}", proxy)

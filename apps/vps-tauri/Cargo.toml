@@ -8,6 +8,8 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+astralops-folder = { path = "owner" }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 
 [features]

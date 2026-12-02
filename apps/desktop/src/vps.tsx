@@ -14,7 +14,7 @@ import "./vps.css";
 
 import { FileTree, FilePreview } from "./VpsExplorer";
 import { Connect } from "./VpsConnect";
-import { ProjectTools } from "./VpsProjects";
+import { ProjectTools, request } from "./VpsProjects";
 
 const hosted = location.protocol === "https:";
 const token = hosted
@@ -124,18 +124,56 @@ function source(ws: Workspace) {
       .join(" · ") || "SSH-проект"
   );
 }
+type View = {
+  project: string;
+  file: string;
+  pane: "terminal" | "file" | "settings";
+  terminal: string;
+  client: PrivateCLI;
+  paused: boolean;
+};
+const viewKey = "astralops.lastView.v1";
+function loadView(): View {
+  const empty: View = {
+    project: "",
+    file: "",
+    pane: "terminal",
+    terminal: "",
+    client: "codex",
+    paused: false,
+  };
+  try {
+    const v = JSON.parse(localStorage.getItem(viewKey) || "null");
+    if (
+      !v ||
+      typeof v.project !== "string" ||
+      !Object.hasOwn(clients, v.client) ||
+      !["terminal", "file", "settings"].includes(v.pane)
+    )
+      return empty;
+    return { ...empty, ...v };
+  } catch {
+    return empty;
+  }
+}
 function Console() {
   const [state, setState] = useState<WorkbenchState | null>(null);
-  const [chosen, setChosen] = useState("");
-  const [client, setClient] = useState<PrivateCLI>("codex");
-  const [selectedTab, setSelectedTab] = useState("");
+  const [initial] = useState(loadView);
+  const [paused, setPaused] = useState(initial.paused);
+  const startup = useRef("");
+  const [chosen, setChosen] = useState(initial.project);
+  const [client, setClient] = useState<PrivateCLI>(initial.client);
+  const [selectedTab, setSelectedTab] = useState(initial.terminal);
   const [pane, setPane] = useState<"terminal" | "file" | "settings">(
-    "terminal",
+    initial.pane,
   );
-  const [file, setFile] = useState("");
+  const [file, setFile] = useState(initial.file);
   const [revision, setRevision] = useState(0);
   const remembered = useRef(
-    new Map<string, { file: string; pane: typeof pane; terminal: string }>(),
+    new Map<
+      string,
+      { file: string; pane: typeof pane; terminal: string; paused: boolean }
+    >(),
   );
   function selectProject(id: string) {
     if (project)
@@ -143,8 +181,10 @@ function Console() {
         file,
         pane,
         terminal: tab?.terminal_id || "",
+        paused,
       });
     const previous = remembered.current.get(id);
+    setPaused(previous?.paused || false);
     setChosen(id);
     setFile(previous?.file || "");
     setPane(previous?.pane || "terminal");
@@ -182,7 +222,10 @@ function Console() {
   const projects = Object.values(state?.workspaces || {}).filter(
     (ws) => ws.target === "ssh",
   );
-  const project = projects.find((ws) => ws.id === chosen) || projects[0];
+  const project =
+    projects.find((ws) => ws.id === chosen) ||
+    projects.find((ws) => ws.name === "Первый проект") ||
+    projects[0];
   const tabs = Object.values(state?.terminal_tabs || {}).filter(
     (tab) =>
       tab.workspace_id === project?.id &&
@@ -191,16 +234,47 @@ function Console() {
   );
   const tab =
     tabs.find((item) => item.terminal_id === selectedTab) || tabs.at(-1);
-  async function launch() {
+  useEffect(() => {
+    if (!project || !hosted) return;
+    const value: View = {
+      project: project.id,
+      file,
+      pane,
+      terminal: tab?.terminal_id || "",
+      client,
+      paused,
+    };
+    try {
+      localStorage.setItem(viewKey, JSON.stringify(value));
+    } catch {
+      /* private storage unavailable */
+    }
+  }, [project?.id, file, pane, tab?.terminal_id, client, paused]);
+  useEffect(() => {
+    if (!project || !hosted || startup.current === project.id) return;
+    startup.current = project.id;
+    if (chosen && chosen !== project.id) {
+      setFile("");
+      setPane("terminal");
+      setSelectedTab("");
+      return;
+    }
+    if (pane !== "terminal" || paused || tab) return;
+    void launch(true);
+  }, [project?.id]);
+  async function launch(resume = false) {
     if (!project || busy) return;
     setBusy(true);
     setError("");
     try {
-      await api.connectWorkspace(project.id);
-      const result = await api.terminal.createWorkspaceTerminal(
-        project.id,
-        client,
-      );
+      if (!resume) await api.connectWorkspace(project.id);
+      const result = resume
+        ? await request<{ terminal_id: string }>(
+            "/manage/" + project.id + "/resume/" + client,
+            "POST",
+          )
+        : await api.terminal.createWorkspaceTerminal(project.id, client);
+      setPaused(false);
       setSelectedTab(result.terminal_id);
       setPane("terminal");
       setState(await api.workbench());
@@ -216,6 +290,7 @@ function Console() {
     setError("");
     try {
       await api.terminal.closeWorkspaceTerminal(project.id, tab.terminal_id);
+      setPaused(tabs.length === 1);
       setState(await api.workbench());
     } catch (err) {
       setError(String(err));

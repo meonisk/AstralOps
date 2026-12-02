@@ -1,24 +1,83 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::webview::PageLoadEvent;
+use tauri::{Manager, WebviewWindowBuilder};
+
+#[cfg(windows)]
+fn fill_login(win: tauri::WebviewWindow, origin: String) {
+    use std::os::windows::process::CommandExt;
+    std::thread::spawn(move || {
+        let Some(dir) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else {
+            return;
+        };
+        if std::fs::read_to_string(dir.join("AstralOps/portal-origin.txt"))
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            != Some(origin.as_str())
+        {
+            return;
+        }
+        let script = r#"$ErrorActionPreference='Stop'
+function ReadSecret($n){$p=Join-Path $env:LOCALAPPDATA ('AstralOps/'+$n+'.dpapi'); if(Test-Path -LiteralPath $p){[net.networkcredential]::new('',(Get-Content -LiteralPath $p|ConvertTo-SecureString)).Password}else{''}}
+@{password=(ReadSecret 'portal');setup=(ReadSecret 'portal-setup')} | ConvertTo-Json -Compress"#;
+        let Ok(out) = std::process::Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output()
+        else {
+            return;
+        };
+        if !out.status.success() {
+            return;
+        }
+        let Ok(values) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+            return;
+        };
+        let script = format!(
+            r#"(()=>{{if(location.origin!=={origin:?}||location.pathname!=="/login"||window!==top)return;const f=document.querySelector('form[action="/login"]');if(!f)return;const saved={values};for(const n of ["password","setup"]){{const el=f.elements.namedItem(n);if(el&&!el.value&&saved[n])el.value=saved[n]}}if(f.elements.code)f.elements.code.focus();else if(f.elements.setup?.value && f.elements.password.value && !document.querySelector('[role=alert]'))f.requestSubmit()}})()"#
+        );
+        let _ = win.eval(&script);
+    });
+}
 
 fn main() {
-    tauri::Builder::default()
-        .setup(|app| {
-            if let Some(server) = option_env!("ASTRALOPS_DESKTOP_URL") {
-                let url = tauri::Url::parse(server)?;
-                if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some()
-                {
-                    return Err(
-                        "ASTRALOPS_DESKTOP_URL must be an HTTPS address without credentials".into(),
-                    );
-                }
-                app.get_webview_window("main")
-                    .ok_or("missing main window")?
-                    .navigate(url)?;
+    astralops_folder::configure(tauri::Builder::default())
+        .setup(|app|{
+            let mut cfg=app.config().app.windows[0].clone();
+            let server=option_env!("ASTRALOPS_DESKTOP_URL").map(tauri::Url::parse).transpose()?;
+            if let Some(ref url)=server{
+                if url.scheme()!="https" || !url.username().is_empty()||url.password().is_some(){return Err("Expected an HTTPS server".into())}
+                cfg.url=tauri::WebviewUrl::External(url.clone());
             }
+            let mut builder=WebviewWindowBuilder::from_config(app,&cfg)?;
+            if let Some(server)=server{
+                let origin=server.origin().ascii_serialization();
+                let allowed=origin.clone();
+                let app_handle=app.handle().clone();
+                builder=builder.initialization_script(format!("if(location.origin==={origin:?})window.astralopsDesktop=true;"))
+                  .on_navigation(move|url|{
+                    if url.origin().ascii_serialization()!=allowed || url.path()!="/desktop/folder"{return true}
+                    let query:std::collections::HashMap<_,_>=url.query_pairs().into_owned().collect();
+                    if let Some(id)=query.get("id").cloned(){
+                        let app=app_handle.clone();let key=query.get("key").cloned();
+                        tauri::async_runtime::spawn(async move{
+                            if let Err(error)=astralops_folder::open_owner(&app,&id,key.as_deref()){
+                                if let Some(w)=app.get_webview_window("main"){let _=w.eval(format!("window.dispatchEvent(new CustomEvent('astralops:folder-error',{{detail:{}}}))",serde_json::json!(error)));}
+                            }
+                        });
+                    }
+                    false
+                  })
+                  .on_page_load(move|win,event|{
+                    #[cfg(windows)]
+                    if event.event()==PageLoadEvent::Finished && event.url().origin().ascii_serialization()==origin && event.url().path()=="/login"{
+                        fill_login(win,origin.clone());
+                    }
+                  });
+            }
+            builder.build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("AstralOps VPS startup failed");
+        .run(tauri::generate_context!()).expect("AstralOps VPS startup failed");
 }

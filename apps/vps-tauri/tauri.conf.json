@@ -13,12 +13,24 @@
         "height": 800,
         "minWidth": 380,
         "minHeight": 520,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "create": false
       }
     ],
     "security": {
-      "capabilities": []
-    }
+      "capabilities": [
+        {
+          "identifier": "owner-local",
+          "windows": [
+            "share-pc-*"
+          ],
+          "permissions": [
+            "core:default"
+          ]
+        }
+      ]
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": false

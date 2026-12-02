@@ -3,7 +3,7 @@
   "identifier": "space.astralops.folder",
   "version": "0.1.0",
   "build": {
-    "frontendDist": "launch"
+    "frontendDist": "../launch"
   },
   "app": {
     "withGlobalTauri": true,

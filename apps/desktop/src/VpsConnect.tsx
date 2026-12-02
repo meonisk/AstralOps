@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { Workspace } from "@astralops/protocol";
 import { request } from "./VpsProjects";
 
@@ -36,6 +36,50 @@ export function Connect({
   const [address, setAddress] = useState(""),
     [port, setPort] = useState("2222"),
     [key, setKey] = useState("");
+  const native = Boolean(
+    (window as Window & { astralopsDesktop?: boolean }).astralopsDesktop,
+  );
+  function openFolder(grant: { id: string; key: string }) {
+    location.assign(
+      "/desktop/folder?" +
+        new URLSearchParams({ id: grant.id, key: grant.key }),
+    );
+  }
+  useEffect(() => {
+    if (!native || !draft || mode !== "folder") return;
+    async function ready(event: Event) {
+      const { connection, deviceName } = (event as CustomEvent).detail;
+      if (connection.device !== draft?.id) return;
+      setAddress(connection.endpoint);
+      setPort(connection.port);
+      setKey(connection.hostKey);
+      setBusy(true);
+      setError("");
+      try {
+        done(
+          await request<Workspace>("/devices/register", "POST", {
+            ...connection,
+            deviceName,
+            name,
+            cwd: "/workspace",
+          }),
+        );
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setBusy(false);
+      }
+    }
+    function failed(event: Event) {
+      setError(String((event as CustomEvent).detail));
+    }
+    window.addEventListener("astralops:folder-ready", ready);
+    window.addEventListener("astralops:folder-error", failed);
+    return () => {
+      window.removeEventListener("astralops:folder-ready", ready);
+      window.removeEventListener("astralops:folder-error", failed);
+    };
+  }, [native, draft, mode, name, done]);
   async function importConnection(file?: File) {
     if (!file) return;
     try {
@@ -75,9 +119,15 @@ export function Connect({
             done(
               await request<Workspace>("/manage/projects", "POST", { name }),
             );
-          else if (!draft)
-            setDraft(await request("/devices/prepare", "POST", { mode }));
-          else
+          else if (!draft) {
+            const grant = await request<{ id: string; key: string }>(
+              "/devices/prepare",
+              "POST",
+              { mode },
+            );
+            setDraft(grant);
+            if (native && mode === "folder") openFolder(grant);
+          } else
             done(
               await request<Workspace>("/devices/register", "POST", {
                 ...fields,
@@ -108,7 +158,7 @@ export function Connect({
           maxLength={100}
         />
       </label>
-      {mode === "folder" && (
+      {mode === "folder" && !native && (
         <label>
           Загрузить connection.json с предоставляющего ПК
           <input
@@ -144,7 +194,11 @@ export function Connect({
             <strong>{modes[mode][0]}</strong> · VPS должен видеть SSH-адрес
             этого компьютера через вашу сеть или VPN.
           </p>
-          {mode === "folder" ? (
+          {mode === "folder" && native ? (
+            <button type="button" onClick={() => openFolder(draft)}>
+              Настроить папку в приложении
+            </button>
+          ) : mode === "folder" ? (
             <>
               <a
                 className="download"

@@ -8,6 +8,8 @@ function busy(locked) {
 }
 function render(result) {
   active = result.active;
+  if (!result.settings && result.suggestedAddress && !$("address").value)
+    $("address").value = result.suggestedAddress;
   if (result.settings)
     for (const id of ["folder", "address", "port", "cpu", "ram"])
       $(id).value = result.settings[id];
@@ -16,6 +18,8 @@ function render(result) {
     : "Доступ выключен.";
   $("key").value = result.settings?.hostKey || "";
   $("connected").hidden = !active;
+  $("manual-import").hidden = Boolean(window.astralopsIntegrated);
+  $("return").hidden = !window.astralopsIntegrated || !active;
   $("stop").hidden = !active && !result.settings;
 }
 async function run(action, message) {
@@ -23,7 +27,10 @@ async function run(action, message) {
   $("error").textContent = "";
   $("status").textContent = message;
   try {
-    render(await action());
+    const result = await action();
+    render(result);
+    if (result.active && message.startsWith("����������"))
+      await invoke("return_connection");
   } catch (e) {
     $("error").textContent = String(e);
     $("status").textContent = "Проверьте параметры и повторите операцию.";
@@ -58,5 +65,9 @@ document.querySelector("form").onsubmit = (e) => {
     "Подготовка Docker-контейнера. Первая сборка может занять несколько минут…",
   );
 };
+$("return").onclick = () =>
+  invoke("return_connection").catch(
+    (e) => ($("error").textContent = String(e)),
+  );
 $("stop").onclick = () => run(() => invoke("revoke"), "Остановка контейнера…");
 run(() => invoke("inspect"), "Проверка комплекта…");

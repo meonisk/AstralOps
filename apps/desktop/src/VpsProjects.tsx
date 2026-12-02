@@ -28,6 +28,7 @@ export async function request<T>(
 }
 
 type Info = {
+  device?: string;
   mode?: string;
   running: boolean;
   files: string[];
@@ -100,6 +101,20 @@ export function ProjectTools({
     return (
       <section className="project-tools">
         <h2>Подключённый компьютер</h2>
+        {info.mode === "folder" &&
+          info.device &&
+          (window as Window & { astralopsDesktop?: boolean })
+            .astralopsDesktop && (
+            <button
+              onClick={() =>
+                location.assign(
+                  "/desktop/folder?id=" + encodeURIComponent(info.device!),
+                )
+              }
+            >
+              Управлять папкой на этом ПК
+            </button>
+          )}
         <p>
           {
             (

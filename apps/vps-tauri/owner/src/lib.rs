@@ -1,0 +1,424 @@
+use serde_json::{json, Value};
+use std::fs;
+use std::net::Ipv4Addr;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::Manager;
+
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+struct Kit {
+    id: String,
+    public: String,
+    root: PathBuf,
+    download: PathBuf,
+}
+
+impl Kit {
+    fn load() -> Result<Self> {
+        let exe = std::env::current_exe().map_err(err)?;
+        let download = exe
+            .parent()
+            .ok_or("Каталог приложения недоступен")?
+            .to_owned();
+        Self::from_dir(download)
+    }
+    fn from_dir(download: PathBuf) -> Result<Self> {
+        let id = fs::read_to_string(download.join("project-id"))
+            .map_err(|_| "Распакуйте ZIP целиком и откройте приложение из его папки.")?
+            .trim()
+            .to_owned();
+        let public = fs::read_to_string(download.join("authorized_keys")).map_err(err)?;
+        let parts: Vec<_> = public.split_whitespace().collect();
+        if id.len() != 27
+            || !id.starts_with("pc-")
+            || !id[3..].bytes().all(|c| c.is_ascii_hexdigit())
+            || parts.len() != 3
+            || parts[0] != "ssh-ed25519"
+            || parts[1].len() != 68
+            || !parts[1]
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c))
+            || parts[2] != id
+        {
+            return Err("Повреждён комплект подключения".into());
+        }
+        let root =
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA недоступен")?)
+                .join("AstralOps")
+                .join("Shares")
+                .join(&id);
+        Ok(Self {
+            id,
+            public,
+            root,
+            download,
+        })
+    }
+    fn docker(&self, args: &[&str]) -> Result<String> {
+        let mut cmd = Command::new("docker");
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000)
+            .args(["--host", "npipe:////./pipe/docker_engine"]);
+        let out = cmd
+            .current_dir(&self.root)
+            .args(["compose", "-p", &self.id, "-f", "compose.json"])
+            .args(args)
+            .output()
+            .map_err(|e| format!("Проверьте Docker Desktop: {e}"))?;
+        if !out.status.success() {
+            let log = String::from_utf8_lossy(&out.stderr);
+            return Err(log
+                .chars()
+                .rev()
+                .take(900)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+    fn lock(&self) -> Result<fs::File> {
+        fs::create_dir_all(&self.root).map_err(err)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(self.root.join("operation.lock"))
+            .map_err(err)?;
+        file.try_lock()
+            .map_err(|_| "Другая операция с этой папкой ещё выполняется")?;
+        Ok(file)
+    }
+    fn status(&self) -> Result<Value> {
+        if !self.root.join("compose.json").exists() {
+            return Ok(json!({"active":false,"id":self.id,"suggestedAddress":suggested_address()}));
+        }
+        let up = self.docker(&["ps", "--status", "running", "--services"])?;
+        let owner: Value =
+            serde_json::from_slice(&fs::read(self.root.join("owner.json")).map_err(err)?)
+                .map_err(err)?;
+        let active = up.lines().any(|s| s == "workspace") && up.lines().any(|s| s == "gateway");
+        Ok(json!({"active":active,"id":self.id,"settings":owner}))
+    }
+}
+
+fn suggested_address() -> Option<String> {
+    // Ask the OS which IPv4 interface it would use; connect sends no datagram.
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    let host = option_env!("ASTRALOPS_DESKTOP_URL")
+        .and_then(|s| tauri::Url::parse(s).ok())
+        .and_then(|url| url.host_str().map(str::to_owned))?;
+    socket.connect((host.as_str(), 9443)).ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+fn valid_id(id: &str) -> bool {
+    id.len() == 27 && id.starts_with("pc-") && id[3..].bytes().all(|c| c.is_ascii_hexdigit())
+}
+fn kit_dir(id: &str) -> Result<PathBuf> {
+    if !valid_id(id) {
+        return Err("Некорректный идентификатор".into());
+    }
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?)
+            .join("AstralOps")
+            .join("Kits")
+            .join(id),
+    )
+}
+fn window_kit(win: &tauri::WebviewWindow) -> Result<Kit> {
+    if let Some(id) = win.label().strip_prefix("share-") {
+        Kit::from_dir(kit_dir(id)?)
+    } else {
+        Kit::load()
+    }
+}
+pub fn open_owner(app: &tauri::AppHandle, id: &str, key: Option<&str>) -> Result<()> {
+    let dir = kit_dir(id)?;
+    if let Some(public) = key {
+        let parts: Vec<_> = public.split_whitespace().collect();
+        if parts.len() != 3
+            || parts[0] != "ssh-ed25519"
+            || parts[1].len() != 68
+            || !parts[1]
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c))
+            || parts[2] != id
+        {
+            return Err("Некорректный публичный ключ".into());
+        }
+        fs::create_dir_all(&dir).map_err(err)?;
+        if let Ok(existing) = fs::read_to_string(dir.join("authorized_keys")) {
+            if existing.trim() != public.trim() {
+                return Err("Ключ этого подключения изменился".into());
+            }
+        }
+        fs::write(dir.join("project-id"), id).map_err(err)?;
+        fs::write(dir.join("authorized_keys"), public).map_err(err)?;
+    }
+    Kit::from_dir(dir)?;
+    let label = format!("share-{id}");
+    if let Some(w) = app.get_webview_window(&label) {
+        w.show().map_err(err)?;
+        return w.set_focus().map_err(err);
+    }
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("share.html".into()))
+        .initialization_script("window.astralopsIntegrated=true;")
+        .title("AstralOps · Папка этого ПК")
+        .inner_size(680., 720.)
+        .build()
+        .map_err(err)?;
+    Ok(())
+}
+fn local(win: &tauri::WebviewWindow) -> Result<()> {
+    let url = win.url().map_err(err)?;
+    if (win.label() == "share" || win.label().strip_prefix("share-").is_some_and(valid_id))
+        && (url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
+        && url.path() == "/share.html"
+    {
+        Ok(())
+    } else {
+        Err("Доступно только из локального окна".into())
+    }
+}
+
+#[tauri::command]
+async fn inspect(win: tauri::WebviewWindow) -> Result<Value> {
+    local(&win)?;
+    tauri::async_runtime::spawn_blocking(move || window_kit(&win)?.status())
+        .await
+        .map_err(err)?
+}
+#[tauri::command]
+async fn pick_folder(win: tauri::WebviewWindow) -> Result<Option<String>> {
+    local(&win)?;
+    Ok(rfd::AsyncFileDialog::new()
+        .set_title("Предоставить папку проекта")
+        .pick_folder()
+        .await
+        .map(|p| p.path().to_string_lossy().to_string()))
+}
+fn write_json(path: &Path, value: &Value) -> Result<()> {
+    fs::write(path, serde_json::to_vec_pretty(value).map_err(err)?).map_err(err)
+}
+
+fn start(
+    kit: &Kit,
+    folder: String,
+    address: Ipv4Addr,
+    port: u16,
+    cpu: u16,
+    ram: u32,
+) -> Result<Value> {
+    if port == 0
+        || address.is_unspecified()
+        || address.is_multicast()
+        || !(1..=128).contains(&cpu)
+        || !(128..=262144).contains(&ram)
+    {
+        return Err("Проверьте адрес, порт и лимиты CPU и памяти".into());
+    }
+    let _guard = kit.lock()?;
+    let dir = fs::canonicalize(&folder).map_err(err)?;
+    if !dir.is_dir()
+        || dir.parent().is_none()
+        || fs::canonicalize(&kit.root).map_err(err)?.starts_with(&dir)
+        || fs::canonicalize(&kit.download)
+            .map_err(err)?
+            .starts_with(&dir)
+    {
+        return Err("Выберите отдельную рабочую папку. Корень диска и папка приложения недоступны для передачи.".into());
+    }
+    let canonical = dir.to_string_lossy();
+    let source = canonical.strip_prefix(r"\\?\").unwrap_or(&canonical);
+    if !Path::new(source).is_absolute() {
+        return Err("Выберите папку на локальном диске".into());
+    }
+    if kit.root.join("compose.json").exists()
+        && !kit
+            .docker(&["ps", "--status", "running", "--services"])?
+            .is_empty()
+    {
+        return Err("Сначала отключите прежнее подключение".into());
+    }
+    // Only the embedded first-party build context is given to Docker.
+    let build = kit.root.join("image");
+    fs::create_dir_all(&build).map_err(err)?;
+    fs::write(
+        build.join("Dockerfile"),
+        include_bytes!("../../../../deploy/ssh-workspace/Dockerfile"),
+    )
+    .map_err(err)?;
+    fs::write(
+        build.join("sshd_config"),
+        include_bytes!("../../../../deploy/ssh-workspace/sshd_config"),
+    )
+    .map_err(err)?;
+    fs::write(
+        build.join(".dockerignore"),
+        "*\n!Dockerfile\n!sshd_config\n",
+    )
+    .map_err(err)?;
+    fs::write(kit.root.join("authorized_keys"), &kit.public).map_err(err)?;
+    let config = json!({
+       "services":{"workspace":{"build":"./image","read_only":true,"security_opt":["no-new-privileges:true"],"pids_limit":256,"cpus":cpu,"mem_limit":format!("{ram}m"),
+           "tmpfs":["/tmp:mode=1777","/run/sshd:mode=0755"],"networks":["workspace"],
+           "volumes":[{"type":"bind","source":source.replace('$',"$$"),"target":"/workspace","bind":{"create_host_path":false}},
+            "home:/home/agent","hostkeys:/keys",{"type":"bind","source":"./authorized_keys","target":"/etc/astralops/authorized_keys","read_only":true}]},
+          "gateway":{"image":"alpine/socat@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe","read_only":true,"user":"65534:65534","cap_drop":["ALL"],"security_opt":["no-new-privileges:true"],
+            "command":["TCP-LISTEN:2222,reuseaddr,fork","TCP:workspace:2222"],"ports":[format!("{address}:{port}:2222")],"networks":["default","workspace"]}},
+        "networks":{"workspace":{"internal":true}},"volumes":{"home":{},"hostkeys":{}}
+    });
+    write_json(&kit.root.join("compose.json"), &config)?;
+    let mut settings =
+        json!({"folder":folder,"address":address.to_string(),"port":port,"cpu":cpu,"ram":ram});
+    write_json(&kit.root.join("owner.json"), &settings)?;
+    let provision = (|| -> Result<()> {
+        kit.docker(&["up", "-d", "--build"])?;
+        let mut key = String::new();
+        for _ in 0..30 {
+            if let Ok(value) = kit.docker(&["exec", "-T", "workspace", "cat", "/keys/host.pub"]) {
+                key = value;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if !key.starts_with("ssh-ed25519 ") {
+            return Err("Не удалось получить ключ запущенного контейнера".into());
+        }
+        let connection = json!({"device":kit.id,"endpoint":format!("agent@{address}"),"port":port.to_string(),"hostKey":key});
+        write_json(&kit.download.join("connection.json"), &connection)?;
+        settings["hostKey"] = json!(key);
+        write_json(&kit.root.join("owner.json"), &settings)
+    })();
+    if let Err(failure) = provision {
+        let _ = kit.docker(&["down"]);
+        return Err(failure);
+    }
+    kit.status()
+}
+#[tauri::command]
+async fn offer(
+    win: tauri::WebviewWindow,
+    folder: String,
+    address: String,
+    port: u16,
+    cpu: u16,
+    ram: u32,
+) -> Result<Value> {
+    local(&win)?;
+    let ip = address.parse().map_err(|_| "Введите IPv4-адрес этого ПК")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        start(&window_kit(&win)?, folder, ip, port, cpu, ram)
+    })
+    .await
+    .map_err(err)?
+}
+#[tauri::command]
+async fn return_connection(win: tauri::WebviewWindow) -> Result<()> {
+    local(&win)?;
+    let Some(id) = win.label().strip_prefix("share-") else {
+        return Ok(());
+    };
+    let kit = window_kit(&win)?;
+    let value: Value =
+        serde_json::from_slice(&fs::read(kit.download.join("connection.json")).map_err(err)?)
+            .map_err(err)?;
+    if value["device"] != id {
+        return Err("Некорректный проект".into());
+    }
+    let main = win
+        .app_handle()
+        .get_webview_window("main")
+        .ok_or("Окно проектов закрыто")?;
+    let origin = option_env!("ASTRALOPS_DESKTOP_URL")
+        .and_then(|s| tauri::Url::parse(s).ok())
+        .ok_or("Нет адреса VPS")?
+        .origin()
+        .ascii_serialization();
+    let data = json!({"connection":value,"deviceName":std::env::var("COMPUTERNAME").unwrap_or_else(|_|"Мой ПК".into())});
+    main.eval(format!("if(location.origin==={origin:?}&&location.pathname==='/ui/vps.html')window.dispatchEvent(new CustomEvent('astralops:folder-ready',{{detail:{data}}}))")).map_err(err)?;
+    main.set_focus().map_err(err)?;
+    win.close().map_err(err)
+}
+#[tauri::command]
+async fn revoke(win: tauri::WebviewWindow) -> Result<Value> {
+    local(&win)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let kit = window_kit(&win)?;
+        let _guard = kit.lock()?;
+        kit.docker(&["down"])?;
+        kit.status()
+    })
+    .await
+    .map_err(err)?
+}
+pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.invoke_handler(tauri::generate_handler![
+        inspect,
+        pick_folder,
+        offer,
+        revoke,
+        return_connection
+    ])
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "runs the full owner Docker build and local file mount"]
+    fn folder_lifecycle() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let id = format!("pc-{nonce:024x}");
+        let tmp = std::env::temp_dir().join(&id);
+        let download = tmp.join("kit");
+        let shared = tmp.join("project");
+        fs::create_dir_all(&download).unwrap();
+        fs::create_dir(&shared).unwrap();
+        fs::write(shared.join("check.txt"), "owner fixture").unwrap();
+        let keys = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", &id, "-f"])
+            .arg(download.join("testkey"))
+            .status()
+            .unwrap();
+        assert!(keys.success());
+        let kit = Kit {
+            id,
+            public: fs::read_to_string(download.join("testkey.pub")).unwrap(),
+            root: tmp.join("state"),
+            download,
+        };
+        let result = start(
+            &kit,
+            shared.to_string_lossy().to_string(),
+            Ipv4Addr::LOCALHOST,
+            39229,
+            1,
+            256,
+        );
+        let check = kit.docker(&[
+            "exec",
+            "-T",
+            "-u",
+            "1000:1000",
+            "workspace",
+            "cat",
+            "/workspace/check.txt",
+        ]);
+        let cleanup = kit.docker(&["down", "-v", "--rmi", "local"]);
+        assert_eq!(result.unwrap()["active"], true);
+        assert_eq!(check.unwrap(), "owner fixture");
+        cleanup.unwrap();
+        assert_eq!(kit.status().unwrap()["active"], false);
+        fs::remove_dir_all(tmp).unwrap();
+    }
+}

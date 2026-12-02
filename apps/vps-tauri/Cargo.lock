@@ -61,6 +61,8 @@ dependencies = [
 name = "astralops-vps"
 version = "0.1.0"
 dependencies = [
+ "astralops-folder",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

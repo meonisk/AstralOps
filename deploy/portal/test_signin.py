@@ -40,6 +40,15 @@ class SignIn(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
+    async def test_remembered_session_survives_memory_reset_and_logout_revokes(self):
+        r=signin.finish_login(web.Response(),remember=True)
+        sid=r.cookies[signin.COOKIE].value
+        signin.sessions.clear()
+        self.assertTrue(signin.signed_in(sid))
+        self.assertFalse(signin.signed_in(sid+"x"))
+        signin.forget(sid)
+        self.assertFalse(signin.signed_in(sid))
+
     async def test_login_retry_and_independent_peers(self):
         for _ in range(12):
             r=await self.client.post("/login",data={"user":"admin","password":"wrong"})

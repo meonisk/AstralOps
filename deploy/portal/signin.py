@@ -12,6 +12,8 @@ import re
 import secrets
 import struct
 import subprocess
+import sqlite3
+from contextlib import closing
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -41,7 +43,7 @@ def form(error="", status=200, wait=0, user="admin"):
     return page((f'<p role="alert">{html.escape(error)}</p>' if error else "") +
                 '<form action="/login" method="post"><label>Логин<input name="user" autocomplete="username" required value="' +
                 html.escape(user[:100], quote=True) + '"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required autofocus></label>' +
-                extra + '<button>Продолжить</button></form>', status, {"Retry-After": str(wait)} if wait else None)
+                extra + '<label><input style="width:auto" type="checkbox" name="remember" value="yes"> Запомнить вход на этом ПК на 30 дней</label><button>Продолжить</button></form>', status, {"Retry-After": str(wait)} if wait else None)
 
 
 def counter_for(seed, code):
@@ -72,14 +74,46 @@ def prune(table):
             del table[k]
 
 
-def finish_login(response):
+def trusted_db():
+    db = sqlite3.connect(STATE.with_name("portal-devices.sqlite"))
+    db.execute("CREATE TABLE IF NOT EXISTS trusted (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)")
+    return db
+
+
+def signed_in(sid):
+    if not sid or len(sid) > 100:
+        return False
+    if sessions.get(sid, 0) > time.monotonic():
+        return True
+    if not sid.startswith("device-"):
+        return False
+    with closing(trusted_db()) as db:
+        return db.execute("SELECT 1 FROM trusted WHERE digest=? AND expires>?",
+                          (hashlib.sha256(sid.encode()).hexdigest(), time.time())).fetchone() is not None
+
+
+def forget(sid):
+    sessions.pop(sid, None)
+    if sid and sid.startswith("device-"):
+        with closing(trusted_db()) as db, db:
+            db.execute("DELETE FROM trusted WHERE digest=?", (hashlib.sha256(sid.encode()).hexdigest(),))
+
+
+def finish_login(response, remember=False):
     now = time.monotonic()
     for key in list(sessions):
         if sessions[key] <= now:
             del sessions[key]
     sid = secrets.token_urlsafe(32)
-    sessions[sid] = now + 43200
-    response.set_cookie(COOKIE, sid, max_age=43200, secure=True, httponly=True, samesite="Strict", path="/")
+    ttl = 30 * 86400 if remember else 43200
+    if remember:
+        sid = "device-" + sid
+        with closing(trusted_db()) as db, db:
+            db.execute("DELETE FROM trusted WHERE expires<=?", (time.time(),))
+            db.execute("INSERT INTO trusted VALUES (?,?)", (hashlib.sha256(sid.encode()).hexdigest(), int(time.time())+ttl))
+    else:
+        sessions[sid] = now + ttl
+    response.set_cookie(COOKIE, sid, max_age=ttl, secure=True, httponly=True, samesite="Strict", path="/")
     return response
 
 
@@ -114,7 +148,7 @@ async def enroll(r):
     response = page('<h2>Второй фактор включён</h2><p>Сохраните одноразовые резервные коды в менеджер паролей. Они пригодятся при потере телефона.</p><pre>' +
                     "\n".join(codes) + '</pre><a href="/">Открыть проекты</a>')
     response.del_cookie("__Host-astral-enroll", path="/",)
-    return finish_login(response)
+    return finish_login(response, item[3])
 
 
 async def login(r):
@@ -146,7 +180,7 @@ async def login(r):
             prune(pending)
             ticket = secrets.token_urlsafe(32)
             seed = base64.b32encode(secrets.token_bytes(20)).decode()
-            pending[ticket] = [now + 600, seed, 0]
+            pending[ticket] = [now + 600, seed, 0, data.get("remember")=="yes"]
             response = prompt(seed)
             response.set_cookie("__Host-astral-enroll", ticket, max_age=600, secure=True, httponly=True, samesite="Strict", path="/")
             return response
@@ -163,5 +197,5 @@ async def login(r):
             return form("Проверьте пароль и код. Если код уже использовался, дождитесь следующего.", 401, user=user)
         save(state)
         attempts.pop(peer, None)
-        return finish_login(web.HTTPSeeOther("/"))
+        return finish_login(web.HTTPSeeOther("/"), data.get("remember")=="yes")
     return form("Не удалось войти. Проверьте введённые данные и попробуйте ещё раз.", 401, user=user)
