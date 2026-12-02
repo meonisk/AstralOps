@@ -43,7 +43,7 @@
 }
 .vps-console select,
 .vps-console input,
-.vps-console button:not(:where(.rt-reset)) {
+.vps-console button:not(:where(.p-button)) {
   border: 1px solid var(--line-strong);
   border-radius: 5px;
   background: var(--canvas);
