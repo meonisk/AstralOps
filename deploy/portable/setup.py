@@ -149,6 +149,38 @@ foreach($name in 'portal','portal-setup'){
                    creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def password_field(row, message):
+    entry = ttk.Entry(row, width=32, show="•")
+    entry.pack(side="left", fill="x", expand=True)
+
+    def paste(*, replace=False):
+        try:
+            value = entry.clipboard_get()
+        except tk.TclError:
+            message.set("В буфере обмена нет текста. Скопируйте пароль ещё раз.")
+            return "break"
+        if replace:
+            entry.delete(0, "end")
+        elif entry.selection_present():
+            entry.icursor("sel.first")
+            entry.delete("sel.first", "sel.last")
+        entry.insert("insert", value)
+        entry.focus_set()
+        message.set("")
+        return "break"
+
+    def ctrl_key(event):
+        # Windows reports the physical V key even with a Cyrillic layout.
+        if event.keycode == 86:
+            return paste()
+
+    entry.bind("<Control-KeyPress>", ctrl_key)
+    entry.bind("<Control-v>", lambda _: paste())
+    entry.bind("<<Paste>>", lambda _: paste())
+    ttk.Button(row, text="Вставить", command=lambda: paste(replace=True)).pack(side="left", padx=(6, 0))
+    return entry
+
+
 def main():
     root = tk.Tk()
     root.title("AstralOps · Подключение VPS")
@@ -170,14 +202,19 @@ def main():
         ttk.Separator(panel).pack(fill="x",pady=10)
     ttk.Label(panel,text="Подключить Linux VPS",font=("Segoe UI",16)).pack(anchor="w")
     ttk.Label(panel,text="Для новой установки нужна Ubuntu 24.04 x86-64 и учётная запись с правами root или sudo. Для готовой панели достаточно доступа по SSH.",wraplength=390).pack(anchor="w",pady=8)
+    msg=tk.StringVar()
     fields=[]
     for label,default in [("IPv4 сервера",os.environ.get("ASTRALOPS_SETUP_IP","")),("Пользователь SSH","root"),("Пароль SSH","")]:
         ttk.Label(panel,text=label).pack(anchor="w")
-        entry=ttk.Entry(panel,width=48,show="•" if len(fields)==2 else "")
-        entry.insert(0,default)
-        entry.pack(fill="x",pady=(0,8))
+        if len(fields) == 2:
+            row = ttk.Frame(panel)
+            row.pack(fill="x", pady=(0,8))
+            entry = password_field(row, msg)
+        else:
+            entry=ttk.Entry(panel,width=48)
+            entry.insert(0,default)
+            entry.pack(fill="x",pady=(0,8))
         fields.append(entry)
-    msg=tk.StringVar()
     finished=False
     def ask(text):
         event=threading.Event()

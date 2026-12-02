@@ -162,7 +162,7 @@ async def kit(r):
 
 
 async def desktop_download(r):
-    raise web.HTTPFound("https://github.com/meonisk/AstralOps/releases/download/v0.5.1/AstralOps-Windows-x64-portable.zip")
+    raise web.HTTPFound("https://github.com/meonisk/AstralOps/releases/latest/download/AstralOps-Windows-x64-portable.zip")
 
 
 async def manage(r):
