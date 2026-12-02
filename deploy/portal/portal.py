@@ -162,7 +162,7 @@ async def kit(r):
 
 
 async def desktop_download(r):
-    return web.FileResponse(projects.INSTALL / "AstralOps-VPS.exe", headers={"Content-Disposition":"attachment; filename=AstralOps-VPS.exe"})
+    raise web.HTTPFound("https://github.com/meonisk/AstralOps/releases/download/v0.5.0/AstralOps-Windows-x64-portable.zip")
 
 
 async def manage(r):

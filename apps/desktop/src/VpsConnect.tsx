@@ -155,7 +155,7 @@ export function Connect({
         <Monitor />
         <span>
           <strong>Новая виртуальная машина</strong>
-          <small>Ubuntu на этом ПК · 2 ядра, 2 ГиБ памяти</small>
+          <small>Ubuntu на этом ПК · выбор CPU, памяти и диска</small>
         </span>
       </button>
       <button

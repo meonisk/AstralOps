@@ -95,9 +95,7 @@ pub(super) fn save_config(dir: &Path, mode: &str, port: &str, pin: &str) -> Resu
 // The destination is fixed by the resource implementation. No host paths or shell input come from the relay.
 fn link_script(kit: &Kit, target: &str) -> Result<String> {
     let cfg = data(kit)?;
-    let url =
-        tauri::Url::parse(option_env!("ASTRALOPS_DESKTOP_URL").ok_or("Сборка не привязана к VPS")?)
-            .map_err(err)?;
+    let url = tauri::Url::parse(portal().ok_or("Сборка не привязана к VPS")?).map_err(err)?;
     let host = url.host_str().ok_or("Не указан VPS")?;
     let port = cfg["port"].as_u64().ok_or("Не указан порт")?;
     let pin = cfg["pin"].as_str().ok_or("Нет ключа VPS")?;
@@ -144,6 +142,11 @@ pub(super) fn vm(kit: &Kit) -> Result<Value> {
         "#cloud-config\n{}",
         serde_json::to_string(&config).map_err(err)?
     );
+    let sizes = data(kit)?;
+    let sizes = &sizes["resources"];
+    let cpu = sizes[0].as_u64().unwrap_or(2).to_string();
+    let ram = format!("{}G", sizes[1].as_u64().unwrap_or(2));
+    let disk = format!("{}G", sizes[2].as_u64().unwrap_or(8));
     let list = mp(&exe, &["list", "--format", "json"], None)?;
     let list: Value = serde_json::from_str(&list).map_err(err)?;
     let exists = list["list"]
@@ -162,11 +165,11 @@ pub(super) fn vm(kit: &Kit) -> Result<Value> {
                 "--name",
                 &kit.id,
                 "--cpus",
-                "2",
+                &cpu,
                 "--memory",
-                "2G",
+                &ram,
                 "--disk",
-                "8G",
+                &disk,
                 "--timeout",
                 "900",
                 "--cloud-init",

@@ -11,6 +11,7 @@ SupplementaryGroups=docker
 WorkingDirectory=/var/lib/astralops
 Environment=HOME=/var/lib/astralops
 Environment=ASTRALOPS_PRIVATE_CLI_LAUNCHER=/opt/astralops/run.sh
+Environment=ASTRALOPS_HELPER=/opt/astralops/astralopsd
 Environment=ASTRALOPS_WEB_DIR=/opt/astralops/web
 Environment=ASTRALOPS_PROXY_AGENT=/opt/astralops/proxy-agent
 Environment=ASTRALOPS_SERVICE_TAG=astralops-vps

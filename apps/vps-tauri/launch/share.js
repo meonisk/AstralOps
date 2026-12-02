@@ -9,7 +9,7 @@ function busy(locked) {
 function render(result) {
   active = result.active;
   if (window.astralopsIntegrated && result.automatic) {
-    document.querySelector("form").style.display = "none";
+    $("folder-settings").style.display = "none";
     document.querySelector("h1").textContent =
       result.automatic === "vm" ? "Виртуальная машина" : "Папка проекта";
     document.querySelector("main>p").textContent =
@@ -61,7 +61,7 @@ $("pick").onclick = async () => {
   }
 };
 $("key").onfocus = () => $("key").select();
-document.querySelector("form").onsubmit = (e) => {
+$("folder-settings").onsubmit = (e) => {
   e.preventDefault();
   if (!$("folder").value) {
     $("error").textContent = "Сначала выберите папку проекта.";
@@ -87,19 +87,19 @@ $("restart").onclick = () =>
   run(() => invoke("restart_managed"), "Запуск окружения…");
 $("stop").onclick = () => run(() => invoke("revoke"), "Остановка контейнера…");
 if (window.astralopsCreate) {
-  document.querySelector("form").hidden = true;
-  document.querySelector("form").style.display = "none";
+  $("folder-settings").hidden = true;
+  $("folder-settings").style.display = "none";
   document.querySelector("h1").textContent =
     window.astralopsCreate === "vm" ? "Создание Ubuntu" : "Папка проекта";
   document.querySelector("main>p").textContent =
     window.astralopsCreate === "vm"
-      ? "2 ядра · 2 ГиБ памяти · 8 ГиБ диска"
+      ? "Выберите ресурсы Ubuntu на этом ПК."
       : "Файлы останутся в выбранной папке на этом ПК.";
   $("status").textContent =
     window.astralopsCreate === "vm"
       ? "Подготовка виртуальной машины. Первая загрузка образа занимает несколько минут…"
       : "Выберите папку в системном диалоге…";
-  invoke("create_selected")
+  const create = (resources) => invoke("create_selected", {resources})
     .then(async (result) => {
       if (result.cancelled) {
         await invoke("cancel_create");
@@ -111,6 +111,21 @@ if (window.astralopsCreate) {
       $("error").textContent = String(error);
       $("status").textContent = "Создание не завершено.";
     });
+  if (window.astralopsCreate === "vm") {
+    const form = $("vm-settings");
+    form.style.display = "grid";
+    $("status").textContent = "";
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const button = form.querySelector("button");
+      button.disabled = true;
+      $("error").textContent = "";
+      $("status").textContent = "Создаём Ubuntu. Первая загрузка может занять несколько минут…";
+      try { await create(["vm-cpu","vm-ram","vm-disk"].map(id => $(id).valueAsNumber)); }
+      finally { button.disabled = false; }
+    };
+  } else { create(null); }
+
 } else {
   run(() => invoke("inspect"), "Проверка комплекта…");
 }

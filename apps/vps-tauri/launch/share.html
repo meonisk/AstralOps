@@ -77,7 +77,13 @@
       Задачи будут выполняться в локальном Docker-контейнере. Выберите папку,
       доступную для чтения и записи, и выделите ресурсы.
     </p>
-    <form>
+    <form id="vm-settings" style="display:none">
+      <div class="row"><label>Ядра CPU<input id="vm-cpu" type="number" min="1" max="32" value="2" required></label>
+      <label>Память, ГиБ<input id="vm-ram" type="number" min="1" max="128" value="2" required></label>
+      <label>Диск, ГиБ<input id="vm-disk" type="number" min="8" max="1024" value="8" required></label></div>
+      <button class="primary">Создать Ubuntu</button>
+    </form>
+    <form id="folder-settings">
       <div class="row">
         <label>Папка проекта<input id="folder" required readonly /></label
         ><button id="pick" type="button">Выбрать…</button>

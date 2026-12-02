@@ -13,6 +13,17 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+static PORTAL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub fn set_portal(url: &tauri::Url) {
+    let _ = PORTAL.set(url.origin().ascii_serialization());
+}
+fn portal() -> Option<&'static str> {
+    PORTAL
+        .get()
+        .map(String::as_str)
+        .or(option_env!("ASTRALOPS_DESKTOP_URL"))
+}
+
 struct Kit {
     id: String,
     public: String,
@@ -118,7 +129,7 @@ impl Kit {
 fn suggested_address() -> Option<String> {
     // Ask the OS which IPv4 interface it would use; connect sends no datagram.
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    let host = option_env!("ASTRALOPS_DESKTOP_URL")
+    let host = portal()
         .and_then(|s| tauri::Url::parse(s).ok())
         .and_then(|url| url.host_str().map(str::to_owned))?;
     socket.connect((host.as_str(), 9443)).ok()?;
@@ -152,6 +163,22 @@ pub fn open_owner(
     auto: Option<(&str, &str, &str)>,
 ) -> Result<()> {
     let dir = kit_dir(id)?;
+    let origin = portal().ok_or("Нет адреса VPS")?;
+    let binding = dir.join("origin");
+    if dir.exists() {
+        let saved = fs::read_to_string(&binding)
+            .or_else(|_| {
+                let base = dir
+                    .parent()
+                    .and_then(Path::parent)
+                    .ok_or(std::io::ErrorKind::NotFound)?;
+                fs::read_to_string(base.join("portal-origin.txt"))
+            })
+            .map_err(|_| "Не удалось подтвердить VPS этого проекта")?;
+        if saved.trim() != origin {
+            return Err("Проект принадлежит другому VPS".into());
+        }
+    }
     if let Some(public) = key {
         let parts: Vec<_> = public.split_whitespace().collect();
         if parts.len() != 3
@@ -170,6 +197,7 @@ pub fn open_owner(
                 return Err("Ключ этого подключения изменился".into());
             }
         }
+        fs::write(&binding, origin).map_err(err)?;
         fs::write(dir.join("project-id"), id).map_err(err)?;
         fs::write(dir.join("authorized_keys"), public).map_err(err)?;
     }
@@ -356,11 +384,18 @@ async fn offer(
     .map_err(err)?
 }
 #[tauri::command]
-async fn create_selected(win: tauri::WebviewWindow) -> Result<Value> {
+async fn create_selected(win: tauri::WebviewWindow, resources: Option<[u16; 3]>) -> Result<Value> {
     local(&win)?;
     let kit = window_kit(&win)?;
     let mode = automatic::data(&kit)?;
     if mode["mode"] == "vm" {
+        let [cpu, ram, disk] = resources.unwrap_or([2, 2, 8]);
+        if !(1..=32).contains(&cpu) || !(1..=128).contains(&ram) || !(8..=1024).contains(&disk) {
+            return Err("Проверьте объём ресурсов виртуальной машины".into());
+        }
+        let mut cfg = mode;
+        cfg["resources"] = json!([cpu, ram, disk]);
+        write_json(&kit.download.join("automatic.json"), &cfg)?;
         return tauri::async_runtime::spawn_blocking(move || automatic::vm(&kit))
             .await
             .map_err(err)?;
@@ -421,7 +456,7 @@ async fn return_connection(win: tauri::WebviewWindow) -> Result<()> {
         .app_handle()
         .get_webview_window("main")
         .ok_or("Окно проектов закрыто")?;
-    let origin = option_env!("ASTRALOPS_DESKTOP_URL")
+    let origin = portal()
         .and_then(|s| tauri::Url::parse(s).ok())
         .ok_or("Нет адреса VPS")?
         .origin()

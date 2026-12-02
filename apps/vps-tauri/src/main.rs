@@ -10,18 +10,29 @@ fn fill_login(win: tauri::WebviewWindow, origin: String) {
         let Some(dir) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else {
             return;
         };
-        if std::fs::read_to_string(dir.join("AstralOps/portal-origin.txt"))
+        let base = dir.join("AstralOps");
+        let profile = tauri::Url::parse(&origin).ok().and_then(|u| {
+            let ip = u.host_str()?.parse::<std::net::Ipv4Addr>().ok()?;
+            (origin == format!("https://{ip}:9443"))
+                .then(|| base.join("servers").join(ip.to_string()))
+        });
+        let secrets = if let Some(path) = profile.filter(|p| p.join("portal.dpapi").is_file()) {
+            path
+        } else if std::fs::read_to_string(base.join("portal-origin.txt"))
             .ok()
             .as_deref()
             .map(str::trim)
-            != Some(origin.as_str())
+            == Some(origin.as_str())
         {
+            base
+        } else {
             return;
-        }
+        };
         let script = r#"$ErrorActionPreference='Stop'
-function ReadSecret($n){$p=Join-Path $env:LOCALAPPDATA ('AstralOps/'+$n+'.dpapi'); if(Test-Path -LiteralPath $p){[net.networkcredential]::new('',(Get-Content -LiteralPath $p|ConvertTo-SecureString)).Password}else{''}}
+function ReadSecret($n){$p=Join-Path $env:ASTRALOPS_PROFILE ($n+'.dpapi'); if(Test-Path -LiteralPath $p){[net.networkcredential]::new('',(Get-Content -LiteralPath $p|ConvertTo-SecureString)).Password}else{''}}
 @{password=(ReadSecret 'portal');setup=(ReadSecret 'portal-setup')} | ConvertTo-Json -Compress"#;
         let Ok(out) = std::process::Command::new("powershell.exe")
+            .env("ASTRALOPS_PROFILE", secrets)
             .creation_flags(0x08000000)
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .output()
@@ -41,13 +52,33 @@ function ReadSecret($n){$p=Join-Path $env:LOCALAPPDATA ('AstralOps/'+$n+'.dpapi'
     });
 }
 
+fn selected_server() -> Result<Option<tauri::Url>, Box<dyn std::error::Error>> {
+    if let Some(url) = option_env!("ASTRALOPS_DESKTOP_URL") {
+        return Ok(Some(url.parse()?));
+    }
+    let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?)
+        .join("AstralOps");
+    let profile = base.join("selected-server.txt");
+    let setup = std::env::current_exe()?.with_file_name("AstralOps-Setup.exe");
+    if (!profile.is_file() || std::env::args().any(|a| a == "--setup")) && setup.is_file() {
+        if !std::process::Command::new(setup).status()?.success() {
+            std::process::exit(0);
+        }
+    }
+    if !profile.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(std::fs::read_to_string(profile)?.trim().parse()?))
+}
+
 fn main() {
     astralops_folder::configure(tauri::Builder::default())
         .setup(|app|{
             let mut cfg=app.config().app.windows[0].clone();
-            let server=option_env!("ASTRALOPS_DESKTOP_URL").map(tauri::Url::parse).transpose()?;
+            let server=selected_server()?;
             if let Some(ref url)=server{
                 if url.scheme()!="https" || !url.username().is_empty()||url.password().is_some(){return Err("Expected an HTTPS server".into())}
+                astralops_folder::set_portal(url);
                 cfg.url=tauri::WebviewUrl::External(url.clone());
             }
             let mut builder=WebviewWindowBuilder::from_config(app,&cfg)?;

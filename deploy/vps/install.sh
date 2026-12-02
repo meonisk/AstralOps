@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 [[ $(id -u) == 0 && $(uname -m) == x86_64 ]] || { echo "Run as root on Linux x86_64" >&2; exit 1; }
 for tool in systemctl docker python3 ssh-keygen runuser; do command -v "$tool" >/dev/null; done
 docker compose version >/dev/null
-docker load -i images.tar
+if [[ ${ASTRALOPS_PREBUILT_IMAGES:-0} != 1 ]]; then docker load -i images.tar; fi
 getent passwd astralops >/dev/null || useradd --system --user-group --home-dir /var/lib/astralops --create-home --shell /usr/sbin/nologin astralops
 base=/opt/astralops
 state=/var/lib/astralops
