@@ -8,7 +8,7 @@ import {
   shallowRef,
   watch,
 } from "vue";
-import { ArrowUp, MessageSquare } from "@lucide/vue";
+import { ArrowDown, ArrowUp, MessageSquare } from "@lucide/vue";
 import Button from "primevue/button";
 import type { PrivateCLI } from "@astralops/protocol";
 import { request } from "./vpsRequest";
@@ -123,8 +123,10 @@ const awaiting = computed(() => running.value && !!latest.value?.interaction);
 const name = computed(() => clientNames[props.client]);
 const readError = ref(""),
   sendError = ref("");
+const atBottom = ref(true);
+const column = ref<HTMLDivElement>();
+let contentObserver: ResizeObserver | undefined;
 let alive = true,
-  atBottom = true,
   lastSync = props.revision,
   stamp = "",
   generation = 0;
@@ -194,7 +196,12 @@ function jumpQuestion() {
 }
 function trackScroll() {
   const el = scroll.value;
-  if (el) atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+}
+function goToLatest() {
+  const el = scroll.value;
+  if (el) el.scrollTop = el.scrollHeight;
+  atBottom.value = true;
 }
 async function read() {
   const token = generation;
@@ -223,7 +230,7 @@ async function read() {
         props.changed(tail.files);
       }
       await nextTick();
-      if (atBottom && scroll.value)
+      if (atBottom.value && scroll.value)
         scroll.value.scrollTop = scroll.value.scrollHeight;
     } else if (!last) props.changed([]);
     ready.value = true;
@@ -243,11 +250,16 @@ function refresh() {
   void read();
 }
 onMounted(() => {
+  contentObserver = new ResizeObserver(() => {
+    if (atBottom.value) goToLatest();
+  });
+  if (column.value) contentObserver.observe(column.value);
   void read();
   document.addEventListener("visibilitychange", read);
 });
 watch(() => props.revision, refresh);
 onBeforeUnmount(() => {
+  contentObserver?.disconnect();
   alive = false;
   generation++;
   clearTimeout(timer);
@@ -260,7 +272,7 @@ async function loadOlder() {
   try {
     const page = await request<Page>(base + "?before=" + turns.value[0].id);
     if (!alive) return;
-    atBottom = false;
+    atBottom.value = false;
     turns.value = [
       ...page.items.filter((t) => t.id < (turns.value[0]?.id ?? Infinity)),
       ...turns.value,
@@ -317,7 +329,7 @@ async function submit() {
     if (!alive) return;
     showCommands.value = false;
     draft.value = newDraft();
-    atBottom = true;
+    atBottom.value = true;
     ready.value = false;
     refresh();
   } catch (e) {
@@ -330,7 +342,7 @@ async function submit() {
 <template>
   <section class="project-chat" aria-label="Чат проекта">
     <div ref="scroll" class="chat-scroll" @scroll="trackScroll">
-      <div class="chat-column">
+      <div ref="column" class="chat-column">
         <button
           v-if="more"
           class="chat-older"
@@ -380,9 +392,13 @@ async function submit() {
         </div>
       </div>
     </div>
+    <div v-if="turns.length && !atBottom" class="chat-jump-anchor">
+      <button type="button" class="chat-jump" @click="goToLatest"><ArrowDown :size="14"/> К последнему сообщению</button>
+    </div>
     <form class="chat-composer" @submit.prevent="sendOrInsert">
       <p v-if="readError || sendError" role="alert">
         {{ sendError || readError }}
+        <button v-if="readError && !sendError" type="button" @click="refresh">Обновить переписку</button>
       </p>
       <textarea
         ref="editor"
@@ -448,14 +464,15 @@ async function submit() {
         >
           К вопросу агента ↑
         </button>
-        <span v-else>{{
+        <span v-else-if="inTerminal || running">{{
           inTerminal
             ? "Завершите связанный терминал, чтобы писать в чате"
             : running
               ? "Агент работает · можно писать черновик"
               : name
         }}</span>
-        <small title="Enter отправляет сообщение, Shift+Enter добавляет строку"
+        <small v-if="draft.text.length >= 7200" class="draft-count">{{ draft.text.length }} / 8000</small>
+        <small v-else title="Enter отправляет сообщение, Shift+Enter добавляет строку"
           >Shift+Enter · новая строка</small
         >
         <Button
@@ -469,8 +486,7 @@ async function submit() {
             (!menu &&
               (!ready || saving || inTerminal || running || !draft.text.trim()))
           "
-          ><ArrowUp :size="18"
-        /></Button>
+          ><ArrowUp :size="16" /><span>{{ menu ? "Вставить" : sending ? "Отправляем…" : "Отправить" }}</span></Button>
       </div>
     </form>
   </section>

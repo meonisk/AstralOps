@@ -123,3 +123,13 @@
 .vps-console .command-list button:is(:hover,:focus-visible,[data-selected="true"]) { background:var(--selected); }
 .command-list code { min-width:6em; color:var(--accent); }
 .composer-bar>span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+
+.chat-jump-anchor { position:relative; height:0; align-self:center; z-index:1; }
+.vps-console .chat-jump { position:absolute; bottom:4px; left:50%; transform:translateX(-50%); white-space:nowrap; display:flex; align-items:center; gap:6px; min-height:32px; border-radius:8px; background:var(--canvas); color:var(--ink); box-shadow:0 2px 6px #101a2c15; }
+.answer-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
+.vps-console .answer-actions button { display:inline-flex; gap:5px; align-items:center; min-height:30px; padding:3px 6px; border:0; color:var(--muted); background:transparent; font-size:12px; }
+.vps-console .answer-actions button:is(:hover,:focus-visible) { background:var(--hover); color:var(--ink); }
+.answer-actions small { color:var(--muted); }
+.chat-composer textarea { field-sizing:content; }
+.composer-bar .draft-count { display:inline; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.composer-bar .chat-send { flex-shrink:0; }

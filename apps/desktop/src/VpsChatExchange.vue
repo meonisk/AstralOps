@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue";
 import {
   Check,
+  Copy,
   LoaderCircle,
   MessageSquare,
   TerminalSquare,
@@ -23,6 +24,19 @@ const props = defineProps<{
   base: string;
 }>();
 const all = ref(false);
+const copyStatus = ref("");
+let resetCopy: ReturnType<typeof setTimeout>;
+async function copyAnswer() {
+  clearTimeout(resetCopy);
+  try {
+    await navigator.clipboard.writeText(props.turn.answer);
+    copyStatus.value = "Скопировано";
+  } catch {
+    copyStatus.value = "Копирование недоступно. Выделите текст ответа.";
+  }
+  resetCopy = setTimeout(() => { copyStatus.value = ""; }, 4000);
+}
+onBeforeUnmount(() => clearTimeout(resetCopy));
 const time = computed(() => new Date(props.turn.stamp));
 const elapsed = (ms: number) =>
   ms < 1000 ? "< 1 с" : Math.round(ms / 1000) + " с";
@@ -108,6 +122,10 @@ const elapsed = (ms: number) =>
       </div>
       <p v-else-if="turn.status === 'failed'" role="alert">{{ turn.answer }}</p>
       <Markdown v-else :text="turn.answer" :root="root" :open-file="openFile" />
+      <div v-if="turn.status==='done' && turn.answer" class="answer-actions">
+        <button type="button" aria-label="Скопировать ответ" title="Скопировать ответ в Markdown" @click="copyAnswer"><Copy :size="14"/> Копировать</button>
+        <small role="status">{{ copyStatus }}</small>
+      </div>
       <small
         v-for="(reply, index) in turn.replies"
         :key="index"
