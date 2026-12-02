@@ -177,6 +177,9 @@ function saved(prefs: AgentPrefs) {
     current.value.settings = prefs;
   }
 }
+const backgroundThreads = computed(() =>
+  items.value.filter(t => t.id !== current.value?.id && (t.waiting || t.running))
+);
 const accountLabel = computed(
   () =>
     ({
@@ -262,6 +265,12 @@ const accountLabel = computed(
         }}
       </button>
     </div>
+    <nav v-if="backgroundThreads.length" class="background-chats" aria-label="Другие активные чаты">
+      <span>Другие задачи</span>
+      <button v-for="t in backgroundThreads" :key="t.id" type="button" @click="selected=t.id">
+        <strong>{{ t.title }}</strong> · {{ t.waiting ? "ждёт ответа" : "выполняется" }}
+      </button>
+    </nav>
     <form v-if="renaming" class="thread-rename" @submit.prevent="rename">
       <input
         aria-label="Название чата"

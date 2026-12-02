@@ -132,6 +132,8 @@ let alive = true,
   generation = 0;
 let timer: ReturnType<typeof setTimeout>;
 let pendingRead: number | undefined;
+let lastSnapshot = "";
+let pollDelay = 1200;
 
 function fill(event: Event) {
   const text = (event.target as HTMLTextAreaElement).value;
@@ -218,7 +220,11 @@ async function read() {
     if (!alive || token !== generation) return;
     lastSync = props.revision;
     if (!last || page.more) more.value = page.more;
-    if (page.items.length) {
+    const tailSnapshot = page.items.length ? JSON.stringify(page.items.at(-1)) : "";
+    const unchanged = page.items.length === 1 && tailSnapshot === lastSnapshot;
+    pollDelay = unchanged ? Math.min(pollDelay + 600, 3600) : 1200;
+    if (page.items.length && !unchanged) {
+      lastSnapshot = tailSnapshot;
       turns.value =
         !last || page.more
           ? page.items
@@ -240,7 +246,7 @@ async function read() {
   } finally {
     if (token === generation) {
       pendingRead = undefined;
-      if (alive) timer = setTimeout(read, running.value ? 1200 : 10000);
+      if (alive) timer = setTimeout(read, running.value ? pollDelay : 10000);
     }
   }
 }

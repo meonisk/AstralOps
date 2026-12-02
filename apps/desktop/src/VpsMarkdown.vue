@@ -1,5 +1,6 @@
 <script lang="ts">
 import MarkdownIt from "markdown-it";
+import { computed, shallowRef, watch } from "vue";
 
 function projectFile(href: string, root: string) {
   let path: string;
@@ -53,15 +54,29 @@ parser.renderer.rules.link_open = (tokens, index, _options, env) => {
 };
 parser.renderer.rules.link_close = (_tokens, _index, _options, env) =>
   String(env?.closeLink || "");
+const mathParser = shallowRef<typeof parser>();
+let loadingMath: Promise<void> | undefined;
+function loadMath() {
+  loadingMath ??= import("./vpsMath").then(({ enableMath }) => {
+    const enhanced = new MarkdownIt({ html: false, linkify: true });
+    Object.assign(enhanced.renderer.rules, parser.renderer.rules);
+    mathParser.value = enableMath(enhanced);
+  }).catch(() => { loadingMath = undefined; });
+}
 </script>
 <script setup lang="ts">
-import { computed } from "vue";
+
 const props = defineProps<{
   text: string;
   root: string;
   openFile: (path: string) => void;
 }>();
-const html = computed(() => parser.render(props.text, { root: props.root }));
+const hasMath = computed(() => /\$[^$]*\$|\\\(|\\\[/.test(props.text));
+watch(hasMath, enabled => { if (enabled && !mathParser.value) loadMath(); }, { immediate: true });
+const html = computed(() => {
+  const renderer = hasMath.value && mathParser.value ? mathParser.value : parser;
+  return renderer.render(props.text, { root: props.root });
+});
 function follow(event: MouseEvent) {
   const target = event.target;
   const path =

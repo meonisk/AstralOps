@@ -133,3 +133,9 @@
 .chat-composer textarea { field-sizing:content; }
 .composer-bar .draft-count { display:inline; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .composer-bar .chat-send { flex-shrink:0; }
+
+.chat-markdown eqn { display:block; overflow-x:auto; padding-block:6px; }
+.chat-markdown math { font-family:math; }
+.background-chats { display:flex; align-items:center; gap:8px; overflow-x:auto; padding:6px 16px; border-bottom:1px solid var(--line); }
+.background-chats span { flex:none; font-size:12px; color:var(--muted); }
+.vps-console .background-chats button { flex:none; max-width:32ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:28px; padding:3px 7px; font-size:12px; }
