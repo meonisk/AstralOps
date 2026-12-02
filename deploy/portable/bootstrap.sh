@@ -12,9 +12,30 @@ exec 9>/run/astralops-install.lock
 flock -n 9 || { echo "Another installation is running"; exit 1; }
 if systemctl is-active --quiet astralops-portal && systemctl is-active --quiet astralops-web; then exit 0; fi
 stage=packages
-apt-get -o Acquire::Retries=3 update -qq
-apt-get install -y python3-aiohttp python3-bcrypt qrencode openssh-server ca-certificates
-if ! docker compose version >/dev/null 2>&1; then apt-get install -y docker.io docker-compose-v2; fi
+# apt update and apt install use different locks. Retry only lock contention.
+install_packages() {
+    local output code deadline=$((SECONDS + 900))
+    output=$(mktemp)
+    while true; do
+        if LC_ALL=C apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=10 "$@" >"$output" 2>&1; then
+            cat "$output"
+            rm -f "$output"
+            return 0
+        else
+            code=$?
+        fi
+        if ! grep -Eq '^E: (Could not get lock|Unable to acquire the dpkg frontend lock.*(another process|locked))' "$output" || (( SECONDS >= deadline )); then
+            cat "$output" >&2
+            rm -f "$output"
+            return "$code"
+        fi
+        echo "Waiting for the Ubuntu package manager to release its lock"
+        sleep 5
+    done
+}
+install_packages update -qq
+install_packages install -y python3-aiohttp python3-bcrypt qrencode openssh-server ca-certificates
+if ! docker compose version >/dev/null 2>&1; then install_packages install -y docker.io docker-compose-v2; fi
 systemctl enable --now docker
 stage=agents
 docker build -t astralops-private-cli:latest private-cli
