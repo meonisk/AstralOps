@@ -498,6 +498,9 @@ func (a *app) handleWorkspacePTY(w http.ResponseWriter, r *http.Request, ws Work
 	defer conn.Close()
 
 	controllerID := a.store.hostInfo().Identity.DeviceID
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	localControl := newLocalPTYControlConnection(ctx, cancel, controllerID, conn)
 	terminals := a.terminalService()
 	terminalID := strings.TrimSpace(r.URL.Query().Get("terminal_id"))
 	afterSeq, _ := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
@@ -505,7 +508,7 @@ func (a *app) handleWorkspacePTY(w http.ResponseWriter, r *http.Request, ws Work
 	if terminalID != "" {
 		open, ok = terminals.OpenResult(r.Context(), terminalID)
 		if !ok || open.WorkspaceID != ws.ID {
-			_ = conn.WriteJSON(map[string]any{"type": "error", "message": "terminal not found"})
+			_ = localControl.writeJSON(map[string]any{"type": "error", "message": "terminal not found"})
 			return
 		}
 	}
@@ -513,16 +516,13 @@ func (a *app) handleWorkspacePTY(w http.ResponseWriter, r *http.Request, ws Work
 		var err error
 		open, err = terminals.OpenForController(r.Context(), controllerID, terminalOpenParams{WorkspaceID: ws.ID, Cols: defaultTerminalCols, Rows: defaultTerminalRows})
 		if err != nil {
-			_ = conn.WriteJSON(map[string]any{"type": "error", "message": err.Error()})
+			_ = localControl.writeJSON(map[string]any{"type": "error", "message": err.Error()})
 			return
 		}
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	localControl := newLocalPTYControlConnection(ctx, cancel, controllerID, conn)
 	attach, err := terminals.AttachForController(r.Context(), controllerID, localControl, terminalAttachParams{TerminalID: open.TerminalID, AfterSeq: afterSeq})
 	if err != nil {
-		_ = conn.WriteJSON(map[string]any{"type": "error", "message": err.Error()})
+		_ = localControl.writeJSON(map[string]any{"type": "error", "message": err.Error()})
 		return
 	}
 	_ = localControl.writeJSON(terminalReadySocketPayload(open.TerminalID, open.Shell, open.CWD, attach.OutputSeq, attach.ViewerID, attach.InputLeaseID, attach.CanInput))
@@ -620,8 +620,6 @@ func (c *localPTYControlConnection) writePlain(frame controlPlainFrame) {
 	if c == nil || c.socket == nil {
 		return
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
 	switch frame.Type {
 	case terminalFrameOutput:
 		if payload := terminalOutputSocketPayload(frame.Terminal); payload != nil {
@@ -666,6 +664,8 @@ func (c *localPTYControlConnection) writeJSON(payload any) error {
 	if c == nil || c.socket == nil {
 		return errors.New("terminal socket is closed")
 	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	_ = c.socket.SetWriteDeadline(time.Now().Add(terminalLocalSocketWriteTimeout))
 	err := c.socket.WriteJSON(payload)
 	_ = c.socket.SetWriteDeadline(time.Time{})
