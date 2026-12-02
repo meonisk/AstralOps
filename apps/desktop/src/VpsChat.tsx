@@ -19,6 +19,13 @@ const commands=[
   {id:"/plan",label:"Составить план",prompt:"Предложи план решения по шагам. Дождись моего ответа перед изменением файлов."},
   {id:"/review",label:"Проверить изменения",prompt:"Проверь изменения проекта. Укажи возможные ошибки и предложи проверки."},
 ];
+function matchCommand(text:string){
+  const match=/^(\/[a-z]*)(?:\s([\s\S]*))?$/i.exec(text);
+  if(!match)return null;
+  const prefix=match[1].toLowerCase();
+  if(match[2]!==undefined && !commands.some(c=>c.id===prefix))return null;
+  return {prefix,context:match[2] || ""};
+}
 const emptyDraft = ():Draft => ({text:"", key:crypto.randomUUID()});
 const Markdown = lazy(()=>import("./VpsMarkdown"));
 const elapsed=(ms:number)=>ms<1000?"< 1 с":Math.round(ms/1000)+" с";
@@ -49,24 +56,47 @@ function RecordedPatch({id,file}:{id:string;file:ChangedFile}) {
 }
 
 function InteractionForm({card,base}:{card:Interaction;base:string}){
-  const [answers,setAnswers]=useState<Record<string,string[]>>({}),[error,setError]=useState(""),[sent,setSent]=useState(false);
+  const [selected,setSelected]=useState<Record<string,string[]>>({});
+  const [custom,setCustom]=useState<Record<string,string>>({});
+  const [error,setError]=useState("");
+  const [state,setState]=useState<"idle"|"sending"|"sent">("idle");
   const busy=useRef(false);
-  function choose(q:Question,value:string){setAnswers(old=>({...old,[q.id]:q.multi?(old[q.id]?.includes(value)?old[q.id].filter(v=>v!==value):[...(old[q.id]||[]),value]):[value]}));}
+  const answers=Object.fromEntries(card.questions.map(q=>{
+    const values=selected[q.id] || [];
+    const text=custom[q.id] || "";
+    return [q.id,Array.from(new Set(text.trim() || (q.secret && text) ? [...values,text] : values))];
+  }));
+  function choose(q:Question,value:string){
+    if(!q.multi)setCustom(old=>({...old,[q.id]:""}));
+    setSelected(old=>{
+      const previous=old[q.id] || [];
+      const next=previous.includes(value)?previous.filter(v=>v!==value):[...previous,value];
+      return {...old,[q.id]:q.multi?next:[value]};
+    });
+  }
+  function typeAnswer(q:Question,text:string){
+    if(!q.multi && text)setSelected(old=>({...old,[q.id]:[]}));
+    setCustom(old=>({...old,[q.id]:text}));
+  }
   async function reply(skip:boolean){
-    if(busy.current)return;busy.current=true;setSent(true);
-    try{await request(base+"/reply","POST",{ticket:card.ticket,skip,answers:skip?{}:answers});}
-    catch(e){busy.current=false;setSent(false);setError(String(e));}
+    if(busy.current)return;
+    busy.current=true;
+    setError("");setState("sending");
+    try{
+      await request(base+"/reply","POST",{ticket:card.ticket,skip,answers:skip?{}:answers});
+      setState("sent");
+    }catch(e){busy.current=false;setState("idle");setError(String(e));}
   }
   return <form className="chat-interaction" onSubmit={e=>{e.preventDefault();void reply(false);}}>
     <strong>{card.title}</strong>{card.detail && <pre>{card.detail}</pre>}
-    {card.questions.map(q=><fieldset key={q.id} disabled={sent}><legend>{q.title}</legend>
+    {card.questions.map(q=><fieldset key={q.id} disabled={state!=="idle"}><legend>{q.title}</legend>
       {q.options.map(o=><label key={o.value}><input type={q.multi?"checkbox":"radio"} name={card.ticket+q.id}
-        checked={answers[q.id]?.includes(o.value)||false} onChange={()=>choose(q,o.value)}/><span>{o.label}{o.description && <small>{o.description}</small>}</span></label>)}
+        checked={selected[q.id]?.includes(o.value)||false} onChange={()=>choose(q,o.value)}/><span>{o.label}{o.description && <small>{o.description}</small>}</span></label>)}
       {q.free && <input aria-label={q.options.length?"Свой ответ":q.title} placeholder="Ваш ответ" type={q.secret?"password":"text"}
-        autoComplete="off" maxLength={4096} onChange={e=>{const v=e.target.value;setAnswers(s=>({...s,[q.id]:v?[v]:[]}));}}/>}
+        autoComplete="off" maxLength={4096} value={custom[q.id] || ""} onChange={e=>typeAnswer(q,e.target.value)}/>}
     </fieldset>)}
-    <div><button disabled={sent || card.questions.some(q=>!answers[q.id]?.length)}>{sent?"Ответ отправлен":"Отправить выбор"}</button>
-      <button type="button" disabled={sent} onClick={()=>void reply(true)}>Пропустить</button></div>{error && <p role="alert">{error}</p>}
+    <div><button disabled={state!=="idle" || card.questions.some(q=>!answers[q.id].length || answers[q.id].length>32)}>{state==="sending"?"Отправляем…":state==="sent"?"Передано агенту":"Отправить выбор"}</button>
+      <button type="button" disabled={state!=="idle"} onClick={()=>void reply(true)}>Пропустить</button></div>{error && <p role="alert">{error}</p>}
   </form>;
 }
 const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base,root,openFile}:{root:string;openFile:(p:string)=>void;openTask:(turn:number)=>void;turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
@@ -113,11 +143,11 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
   const editor=useRef<HTMLTextAreaElement>(null);
   const [showCommands,setShowCommands]=useState(false);
   const [commandIndex,setCommandIndex]=useState(0);
-  const prefix=/^\/[a-z]*$/i.test(draft.text)?draft.text.toLowerCase():"";
-  const choices=commands.filter(c=>!prefix || c.id.startsWith(prefix));
+  const match=matchCommand(draft.text);
+  const choices=commands.filter(c=>!match || c.id.startsWith(match.prefix));
   const menu=showCommands && choices.length>0;
   function insertCommand(command:typeof commands[number]){
-    const context=prefix?"":draft.text;
+    const context=match?match.context:draft.text;
     const text=command.prompt+"\n\n"+context;
     if(text.length>8000){setSendError("Шаблон и черновик вместе превышают лимит в 8000 символов.");return;}
     setSendError("");setDraft({text,key:crypto.randomUUID()});
@@ -221,11 +251,11 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
             {!draft.text && <div className="chat-starters">{commands.map(c=><button key={c.id} onClick={()=>insertCommand(c)}>{c.label}</button>)}</div>}</>}</div>}
       </div>
     </div>
-    <form className="chat-composer" onSubmit={e=>{e.preventDefault();void submit();}}>
+    <form className="chat-composer" onSubmit={e=>{e.preventDefault();if(menu)insertCommand(choices[commandIndex]||choices[0]);else void submit();}}>
       {(readError || sendError) && <p role="alert">{sendError || readError}</p>}
       <textarea aria-describedby={menu?"command-hint":undefined} ref={editor} aria-label="Задача агенту" placeholder={running?"Черновик следующего сообщения…":`Напишите задачу для ${name}…`} value={draft.text}
         maxLength={8000} disabled={sending} rows={2}
-        onChange={e=>{setDraft({text:e.target.value,key:crypto.randomUUID()});setShowCommands(/^\/[a-z]*$/i.test(e.target.value));setCommandIndex(0);}}
+        onChange={e=>{setDraft({text:e.target.value,key:crypto.randomUUID()});setShowCommands(!!matchCommand(e.target.value));setCommandIndex(0);}}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing)return;
           if(menu && e.key==="Escape"){e.preventDefault();setShowCommands(false);return;}
@@ -240,7 +270,7 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
       <div className="composer-bar"><button type="button" className="command-toggle" aria-expanded={menu} title="Вставить шаблон задачи" disabled={sending} onClick={()=>{setShowCommands(!menu);setCommandIndex(0);editor.current?.focus();}}>/ Команды</button>{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLElement>(".task-request");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
         <span>{inTerminal?"Завершите связанный терминал, чтобы писать в чате":running?"Агент работает · можно писать черновик":name}</span>}
         <small title="Enter отправляет сообщение, Shift+Enter добавляет строку">Shift+Enter · новая строка</small>
-        <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || saving || inTerminal || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
+        <button className="chat-send" aria-label={menu?"Вставить шаблон":"Отправить задачу"} title={menu?"Вставить шаблон · Enter":"Отправить задачу · Enter"} disabled={sending || (!menu && (!ready || saving || inTerminal || running || !draft.text.trim()))}><ArrowUp size={18}/></button>
       </div>
     </form>
   </section>;
