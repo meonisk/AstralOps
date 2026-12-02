@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
 )
 
 type mcpMessage struct {
@@ -17,15 +19,47 @@ type mcpMessage struct {
 }
 
 func runClaudeRemoteMCPHelper(args []string) bool {
-	if len(args) == 0 || args[0] != "claude-remote-mcp" {
+	if len(args) == 0 || (args[0] != "claude-remote-mcp" && args[0] != "workspace-mcp") {
 		return false
 	}
-	if err := runClaudeRemoteMCPHelperMain(os.Stdin, os.Stdout); err != nil {
+	var err error
+	if args[0] == "workspace-mcp" {
+		err = runWorkspaceMCP(args[1:], os.Stdin, os.Stdout)
+	} else {
+		err = runClaudeRemoteMCPHelperMain(os.Stdin, os.Stdout)
+	}
+	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
 	}
 	os.Exit(0)
 	return true
+}
+
+// External MCP clients use the same SSH tools as a managed Claude session.
+func runWorkspaceMCP(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) != 1 || !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(args[0]) {
+		return fmt.Errorf("usage: astralopsd workspace-mcp WORKSPACE_ID")
+	}
+	data, err := os.ReadFile(filepath.Join(defaultDataDir(), "runtime", "daemon.json"))
+	if err != nil {
+		return fmt.Errorf("read AstralOps runtime: %w", err)
+	}
+	var runtime struct {
+		Port  int
+		Token string
+	}
+	if err := json.Unmarshal(data, &runtime); err != nil {
+		return err
+	}
+	if runtime.Port < 1 || runtime.Port > 65535 || runtime.Token == "" {
+		return fmt.Errorf("invalid AstralOps daemon runtime")
+	}
+	server := &claudeRemoteMCPServer{
+		base:  fmt.Sprintf("http://127.0.0.1:%d", runtime.Port),
+		token: runtime.Token, workspace: args[0], out: stdout,
+	}
+	return server.serve(stdin)
 }
 
 func runClaudeRemoteMCPHelperMain(stdin io.Reader, stdout io.Writer) error {
@@ -38,6 +72,10 @@ func runClaudeRemoteMCPHelperMain(stdin io.Reader, stdout io.Writer) error {
 	if server.base == "" || server.token == "" || server.workspace == "" {
 		return fmt.Errorf("missing AstralOps MCP environment")
 	}
+	return server.serve(stdin)
+}
+
+func (server *claudeRemoteMCPServer) serve(stdin io.Reader) error {
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for scanner.Scan() {

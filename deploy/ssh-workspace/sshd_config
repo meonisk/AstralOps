@@ -1,0 +1,14 @@
+PidFile /run/sshd/sshd.pid
+Port 2222
+HostKey /keys/host
+AuthorizedKeysFile /run/sshd/authorized_keys
+AuthenticationMethods publickey
+PasswordAuthentication no
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers agent
+DisableForwarding yes
+PermitTunnel no
+PermitUserEnvironment no
+Subsystem sftp internal-sftp

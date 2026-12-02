@@ -1,0 +1,9 @@
+services:
+  workspace:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${ASTRALOPS_GPU_ID:?Set the NVIDIA device ID or UUID}"]
+              capabilities: [gpu]

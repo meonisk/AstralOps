@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -4512,6 +4513,22 @@ func TestClaudeRemoteMCPServerListsAndCallsTools(t *testing.T) {
 	var out bytes.Buffer
 	if err := runClaudeRemoteMCPHelperMain(strings.NewReader(input), &out); err != nil {
 		t.Fatal(err)
+	}
+	// A standalone client discovers credentials from the Host runtime file.
+	home := t.TempDir()
+	t.Setenv("ASTRALOPS_HOME", home)
+	if err := writeRuntime(home, server.Listener.Addr().(*net.TCPAddr).Port, app.token, ""); err != nil {
+		t.Fatal(err)
+	}
+	var external bytes.Buffer
+	if err := runWorkspaceMCP([]string{ws.ID}, strings.NewReader(input), &external); err != nil {
+		t.Fatal(err)
+	}
+	if external.String() != out.String() {
+		t.Fatalf("external workspace MCP reply differs: %s", external.String())
+	}
+	if err := runWorkspaceMCP([]string{"../other"}, strings.NewReader(""), &external); err == nil {
+		t.Fatal("accepted invalid workspace ID")
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 3 {
