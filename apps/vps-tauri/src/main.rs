@@ -72,6 +72,21 @@ fn selected_server() -> Result<Option<tauri::Url>, Box<dyn std::error::Error>> {
     Ok(Some(std::fs::read_to_string(profile)?.trim().parse()?))
 }
 
+#[cfg(windows)]
+fn start_folder_observer() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return Ok(()) };
+    let dir = std::path::PathBuf::from(base).join("AstralOps").join("observer").join(env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(&dir)?;
+    let script = dir.join("watch-folders.ps1");
+    std::fs::write(dir.join("folder-snapshot.pl"), include_bytes!("../../../deploy/portable/folder-snapshot.pl"))?;
+    std::fs::write(&script, include_bytes!("../../../deploy/portable/watch-folders.ps1"))?;
+    std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File"])
+        .arg(script).creation_flags(0x08000000).spawn()?;
+    Ok(())
+}
+
 fn main() {
     astralops_folder::configure(tauri::Builder::default())
         .setup(|app|{
@@ -79,6 +94,8 @@ fn main() {
             let server=selected_server()?;
             if let Some(ref url)=server{
                 if url.scheme()!="https" || !url.username().is_empty()||url.password().is_some(){return Err("Expected an HTTPS server".into())}
+                #[cfg(windows)]
+                if let Err(e) = start_folder_observer() { eprintln!("Folder observer: {e}"); }
                 astralops_folder::set_portal(url);
                 cfg.title=format!("AstralOps · {}",url.host_str().unwrap_or("VPS"));
                 cfg.url=tauri::WebviewUrl::External(url.clone());

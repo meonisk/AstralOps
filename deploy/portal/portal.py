@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import aiohttp
+import observe
 import changes
 import devices
 import project_links
@@ -80,7 +81,7 @@ async def workbench(r):
         if mode in ("folder", "vm", "host"):
             label = devices.device(w["ssh"]["endpoint"]) / "label"
             machine = label.read_text() if label.exists() else w["name"]
-        workspaces[w["id"]] = dict(view(w),resource_mode=mode,machine=machine)
+        workspaces[w["id"]] = dict(view(w),resource_mode=mode,machine=machine,root=w["ssh"]["remote_cwd"])
     terms = {k: {f: t.get(f) for f in ("terminal_id", "workspace_id", "shell", "status")}
              for k, t in (state.get("terminal_tabs") or {}).items() if t.get("workspace_id") in workspaces
              and t.get("shell") in ("codex", "claude", "agy")}
@@ -172,7 +173,9 @@ async def history(r):
     cursor = r.query.get("before", "0")
     if not re.fullmatch(r"[0-9]{1,18}", cursor):
         raise web.HTTPBadRequest()
-    result = await asyncio.to_thread(changes.read, ws["id"], key, int(cursor))
+    result = await asyncio.to_thread(changes.read, ws["id"], key, int(cursor),r.query.get("file"))
+    if not key:
+        result["observer"] = observe.health.get(ws["id"])
     if result is None:
         raise web.HTTPNotFound()
     return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -186,7 +189,17 @@ async def manage(r):
     action = r.match_info.get("action")
     async with busy:
         if r.match_info.get("browse"):
-            result = await asyncio.to_thread(devices.browse,ws,r.match_info["browse"],r.query.get("path",""),int(r.query.get("offset","0")))
+            kind = r.match_info["browse"]
+            path = r.query.get("path","")
+            folder = devices.mode_for(ws) == "folder"
+            mode = "tree-cache" if folder and kind == "tree" else kind
+            result = await asyncio.to_thread(devices.browse,ws,mode,path,int(r.query.get("offset","0")),r.query.get("q",""))
+            prefix = "/workspace/" + (path + "/" if path else "")
+            seeds = {prefix + name:text for name,text in result.pop("seeds",{}).items()}
+            if folder and kind == "file" and not result.get("truncated"):
+                seeds["/workspace/"+path] = result.get("text")
+            if seeds:
+                await asyncio.to_thread(observe.seed,ws["id"],seeds)
             return web.json_response(result)
         mode = devices.mode_for(ws)
         if mode != "container" and not action:
@@ -274,6 +287,13 @@ async def proxy(r):
 
 
 app = web.Application(middlewares=[access], client_max_size=32 * 1024**2 + 1)
+async def observer_context(app):
+    task = asyncio.create_task(observe.collect())
+    yield
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+app.cleanup_ctx.append(observer_context)
 for method, path, handler in [
     ("GET", "/login", login), ("POST", "/enroll", enroll),
     ("POST","/devices/automatic",automatic_prepare), ("POST","/devices/automatic/register",automatic_register),

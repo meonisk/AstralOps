@@ -159,6 +159,17 @@ function loadView(): View {
 }
 function Console() {
   const [sidebar, setSidebar] = useState(() => !window.matchMedia("(max-width: 720px)").matches);
+  const [sidebarWidth,setSidebarWidth] = useState(() => {
+    try { return Math.min(540, Math.max(220, Number(localStorage.getItem("astralops-sidebar-width")) || 280)); }
+    catch { return 280; }
+  });
+  function resizeSidebar(width:number) {
+    const next=Math.round(Math.max(220,Math.min(540,width)));
+    setSidebarWidth(next);
+  }
+  useEffect(()=>{
+    try { localStorage.setItem("astralops-sidebar-width",String(sidebarWidth)); } catch {}
+  },[sidebarWidth]);
   function closeMobileSidebar() {
     if (window.matchMedia("(max-width: 720px)").matches) setSidebar(false);
   }
@@ -353,7 +364,7 @@ function Console() {
         </p>
       ) : (
         <>
-          <div className="workbench-grid" data-sidebar={sidebar}>
+          <div className="workbench-grid" data-sidebar={sidebar} style={{"--sidebar-width":sidebarWidth+"px"} as React.CSSProperties}>
             <aside id="project-navigation" className="project-sidebar" hidden={!sidebar}>
               <div className="side-heading">
                 <h2>Проекты</h2>
@@ -411,6 +422,14 @@ function Console() {
                 <a href="/download/windows"><Download size={14} /> Скачать клиент для другого ПК</a>
               )}
             </aside>
+            {sidebar && <div role="separator" aria-label="Ширина панели файлов" aria-orientation="vertical"
+              aria-valuenow={sidebarWidth} aria-valuemin={220} aria-valuemax={540} tabIndex={0} className="sidebar-divider"
+              title="Перетащите для изменения ширины" onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resizeSidebar(e.clientX);}}
+              onDoubleClick={()=>resizeSidebar(280)}
+              onKeyDown={e=>{if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
+                e.preventDefault();resizeSidebar(sidebarWidth+(e.key==="ArrowLeft"?-16:16));
+              }}}/>}
             <article className="project-main">
               {project && !adding && (
                 <div className="project-title">
@@ -473,6 +492,7 @@ function Console() {
                     <FilePreview
                       key={project.id + ":" + file}
                       id={project.id}
+                      root={(project as Workspace & {root?:string}).root}
                       path={file}
                     />
                   )}

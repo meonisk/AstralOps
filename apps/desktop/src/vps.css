@@ -479,3 +479,42 @@
   .view-tabs button { padding: 6px 8px; font-size: 13px; }
   .project-sidebar { padding: 12px; }
 }
+
+.file-row, .file-crumbs, .file-crumbs span, .inspector-tabs, .inspector-tabs button, .file-inspector {
+  display: flex; align-items: center; gap: 6px;
+}
+.file-row { gap: 2px; border-radius: 5px; }
+.file-row:hover, .file-row:focus-within { background: var(--selected); }
+.file-row .file-entry { min-width: 0; }
+.file-row .file-entry span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.file-row .file-entry:has(> svg:only-of-type) { padding-left: 20px; }
+.file-row .enter-dir, .file-crumbs button { min-height: 26px; padding: 3px; border: 0; background: transparent; }
+.file-row .enter-dir { color: var(--muted); margin-left: auto; }
+.file-crumbs { margin-top: 12px; flex-wrap: wrap; gap: 3px; }
+.file-crumbs button { font-size: 12px; color: var(--accent); }
+.explorer .file-search { margin: 4px 0 8px; }
+.file-inspector { gap: 12px; padding: 4px 0 12px; }
+.file-inspector > svg { color: var(--accent); }
+.file-inspector h2 { margin: 0; font-weight: 600; }
+.inspector-tabs { margin: 0 0 12px; gap: 4px; }
+.inspector-tabs button { font-size: 13px; min-height: 30px; }
+.inspector-tabs button[aria-pressed=true] { border-color: var(--line-strong); background: var(--selected); }
+.inspector-tabs button[aria-label] { margin-left: auto; }
+.observer-state { font-size: 13px; }
+@media (min-width:721px) {
+  .explorer { max-height: none; }
+  .project-sidebar nav { max-height: 21vh; overflow-y: auto; }
+}
+
+.sidebar-divider { display: none; }
+@media (min-width:721px) {
+  .workbench-grid[data-sidebar="true"] { grid-template-columns: min(var(--sidebar-width),48vw) 5px minmax(0,1fr); }
+  .sidebar-divider { display: block; cursor: col-resize; touch-action: none; background: var(--rail); border-right: 1px solid var(--line); }
+  .sidebar-divider:hover, .sidebar-divider:focus-visible { background: var(--line-strong); }
+  .project-sidebar { border-right: 0; }
+}
+.code-surface { display: flex; margin-top: 10px; max-height: 65vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
+.code-surface pre, .line-numbers { font: 13px/1.65 Consolas, monospace; padding: 12px; margin: 0; white-space: pre; }
+.code-surface pre { overflow: visible; max-height: none; background: transparent; }
+.line-numbers { position: sticky; left: 0; align-self: flex-start; text-align: right; user-select: none; color: var(--muted); background: var(--rail); border-right: 1px solid var(--line); }
+.vps-console .history-narrow, .vps-console .history-back { display: block; margin: 8px 0; font-size: 12px; min-height: 28px; color: var(--accent); }

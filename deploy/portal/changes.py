@@ -23,6 +23,7 @@ def connection(workspace):
     db.execute("""CREATE TABLE IF NOT EXISTS changes (
         id INTEGER PRIMARY KEY, stamp TEXT NOT NULL, agent TEXT NOT NULL,
         path TEXT NOT NULL, kind TEXT NOT NULL, patch TEXT NOT NULL)""")
+    db.execute("CREATE INDEX IF NOT EXISTS change_file ON changes(path,id)")
     return db
 
 
@@ -59,21 +60,31 @@ def record(workspace, agent, tool, output):
     db = connection(workspace)
     try:
         with db:
+            stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            kind = "create" if created else "edit"
+            # Exact text patches can identify the same transition in both feeds.
+            if patch.startswith("--- "):
+                updated = db.execute("""UPDATE changes SET agent=? WHERE id=(
+                    SELECT id FROM changes WHERE agent='filesystem' AND path=? AND kind=? AND patch=?
+                    AND abs((julianday(stamp)-julianday(?))*86400)<10 ORDER BY id DESC LIMIT 1)""",
+                    (agent,output["filePath"],kind,patch,stamp))
+                if updated.rowcount:
+                    return
             db.execute("INSERT INTO changes(stamp,agent,path,kind,patch) VALUES(?,?,?,?,?)",
-                       (datetime.datetime.now(datetime.timezone.utc).isoformat(), agent, output["filePath"],
-                        "create" if created else "edit", patch))
+                       (stamp,agent,output["filePath"],kind,patch))
     finally:
         db.close()
 
 
-def read(workspace, key=0, before=0):
+def read(workspace, key=0, before=0, file=None):
     db = connection(workspace)
     try:
         if key:
             row = db.execute("SELECT patch FROM changes WHERE id=?", (key,)).fetchone()
             return dict(row) if row else None
         rows = db.execute("""SELECT id,stamp,agent,path,kind FROM changes
-                             WHERE (?=0 OR id<?) ORDER BY id DESC LIMIT ?""", (before,before,PAGE+1)).fetchall()
+                             WHERE (?=0 OR id<?) AND (? IS NULL OR path=?) ORDER BY id DESC LIMIT ?""",
+                          (before,before,file,file,PAGE+1)).fetchall()
         return {"items": [dict(row) for row in rows[:PAGE]], "more": len(rows)>PAGE}
     finally:
         db.close()
