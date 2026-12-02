@@ -16,5 +16,7 @@ https://{$ASTRALOPS_PUBLIC_HOST}:9443 {
         Referrer-Policy same-origin
         Cache-Control no-store
     }
-    reverse_proxy unix//run/astralops-portal/http.sock
+    reverse_proxy unix//run/astralops-portal/http.sock {
+        header_up X-AstralOps-Peer {http.request.remote.host}
+    }
 }

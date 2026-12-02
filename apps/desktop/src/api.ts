@@ -470,6 +470,9 @@ export class LocalHttpControlChannel implements ControlChannel {
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
+      if (res.status === 401 && !this.token && this.baseUrl === location.origin && location.protocol === "https:") {
+        location.replace("/login");
+      }
       const result = await this.parse<T>(res);
       logClientEvent("http.request.completed", { ...details, status: res.status, duration_ms: Math.round(performance.now() - startedAt) });
       return result;

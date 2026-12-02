@@ -1,5 +1,5 @@
 import asyncio
-import collections
+import subprocess
 import os
 import re
 import secrets
@@ -8,25 +8,19 @@ import time
 from pathlib import Path
 
 import aiohttp
-import bcrypt
+import devices
+from signin import COOKIE, sessions, login, enroll
 from aiohttp import web
 import projects
 
 ORIGIN = "https://" + os.environ["ASTRALOPS_PUBLIC_HOST"] + ":9443"
-COOKIE = "__Host-astralops"
-sessions = {}
-attempts = collections.deque()
 busy = asyncio.Semaphore(3)
-LOGIN = """<!doctype html><html lang="ru"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-<title>Вход · AstralOps</title><style>body{font:16px system-ui;background:#101719;color:#edf5f2;max-width:23em;margin:15vh auto;padding:24px}input,button{box-sizing:border-box;width:100%;padding:12px;border:1px solid #536a64;border-radius:6px;margin:6px 0 16px;background:#1a2828;color:white}button{background:#9eeace;color:#10271f;cursor:pointer}</style>
-<h1>AstralOps</h1><form action="/login" method="post"><label>Логин<input required name="user" autocomplete=username></label><label>Пароль<input required name="password" type=password autocomplete=current-password></label><button>Войти на VPS</button></form></html>"""
-
 
 @web.middleware
 async def access(r, handler):
     if (r.method not in ("GET", "HEAD") or r.headers.get("Upgrade", "").lower() == "websocket") and r.headers.get("Origin") != ORIGIN:
         raise web.HTTPForbidden()
-    if r.path == "/login":
+    if r.path in ("/login", "/enroll"):
         return await handler(r)
     if sessions.get(r.cookies.get(COOKIE), 0) <= time.monotonic():
         if r.path in ("/", "/ui/vps.html") and r.method == "GET":
@@ -34,33 +28,10 @@ async def access(r, handler):
         raise web.HTTPUnauthorized()
     try:
         return await handler(r)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return web.json_response({"code":"timeout","message":"Компьютер не ответил вовремя. Проверьте подключение."}, status=504)
     except ValueError as exc:
         return web.json_response({"code": "invalid_operation", "message": str(exc)}, status=400)
-
-
-async def login(r):
-    if r.method == "GET":
-        return web.Response(text=LOGIN, content_type="text/html")
-    if r.content_length is None or r.content_length > 4096:
-        raise web.HTTPBadRequest()
-    now = time.monotonic()
-    while attempts and attempts[0] < now - 60:
-        attempts.popleft()
-    if len(attempts) >= 12:
-        raise web.HTTPTooManyRequests(text="Повторите вход через минуту")
-    attempts.append(now)
-    data = await r.post()
-    pw = str(data.get("password", "")).encode()
-    if data.get("user") != "admin" or len(pw) > 72 or not await asyncio.to_thread(bcrypt.checkpw, pw, os.environ["ASTRALOPS_PASSWORD_HASH"].encode()):
-        raise web.HTTPUnauthorized(text="Неверный логин или пароль")
-    for key in list(sessions):
-        if sessions[key] <= now:
-            del sessions[key]
-    sid = secrets.token_urlsafe(32)
-    sessions[sid] = now + 12 * 3600
-    res = web.HTTPSeeOther("/")
-    res.set_cookie(COOKIE, sid, max_age=43200, secure=True, httponly=True, samesite="Strict", path="/")
-    return res
 
 
 async def logout(r):
@@ -92,7 +63,17 @@ def view(ws):
 
 async def workbench(r):
     state = await snapshot()
-    workspaces = {k: view(w) for k, w in state["workspaces"].items() if w["target"] == "ssh"}
+    records = await asyncio.to_thread(projects.core, "/v1/workspaces")
+    workspaces = {}
+    for w in records:
+        if w["target"] != "ssh":
+            continue
+        mode = devices.mode_for(w)
+        machine = "VPS" if mode == "container" else "SSH"
+        if mode in ("folder", "vm", "host"):
+            label = devices.device(w["ssh"]["endpoint"]) / "label"
+            machine = label.read_text() if label.exists() else w["name"]
+        workspaces[w["id"]] = dict(view(w),resource_mode=mode,machine=machine)
     terms = {k: {f: t.get(f) for f in ("terminal_id", "workspace_id", "shell", "status")}
              for k, t in (state.get("terminal_tabs") or {}).items() if t.get("workspace_id") in workspaces
              and t.get("shell") in ("codex", "claude", "agy")}
@@ -136,6 +117,34 @@ async def ssh_key(r):
     return web.json_response({"key": (projects.SSH / "workspace.pub").read_text().strip()})
 
 
+async def device_prepare(r):
+    data = await fields(r,"mode")
+    async with busy:
+        return web.json_response(await asyncio.to_thread(devices.prepare,data["mode"]))
+
+
+async def device_register(r):
+    data = await fields(r,"name","device","deviceName","endpoint","port","hostKey","cwd")
+    if not 0 < len(data["name"].strip()) <= 100:
+        raise ValueError("Введите имя проекта")
+    async with busy:
+        return web.json_response(view(await asyncio.to_thread(devices.register,data)))
+
+
+async def device_details(r):
+    path = devices.device(r.match_info["key"])
+    return web.json_response({"id":path.name,"mode":(path/"mode").read_text(),"key":(path/"login.pub").read_text().strip()})
+
+
+async def kit(r):
+    return web.Response(body=await asyncio.to_thread(devices.folder_kit,r.match_info["key"]), content_type="application/zip",
+                        headers={"Content-Disposition":"attachment; filename=AstralOps-Folder.zip"})
+
+
+async def desktop_download(r):
+    return web.FileResponse(projects.INSTALL / "AstralOps-VPS.exe", headers={"Content-Disposition":"attachment; filename=AstralOps-VPS.exe"})
+
+
 async def manage(r):
     workspaces = await asyncio.to_thread(projects.core, "/v1/workspaces")
     ws = next((w for w in workspaces if w["id"] == r.match_info["ws"] and w["target"] == "ssh"), None)
@@ -143,6 +152,12 @@ async def manage(r):
         raise web.HTTPNotFound()
     action = r.match_info.get("action")
     async with busy:
+        if r.match_info.get("browse"):
+            result = await asyncio.to_thread(devices.browse,ws,r.match_info["browse"],r.query.get("path",""))
+            return web.json_response(result)
+        mode = devices.mode_for(ws)
+        if mode != "container" and not action:
+            return web.json_response({"mode":mode})
         if action in ("start", "stop"):
             stack, port = projects.stack_for(ws)
             await asyncio.to_thread(projects.compose, stack, port, action)
@@ -185,7 +200,10 @@ async def proxy(r):
                         await target.send_str(msg.data)
                     elif msg.type == aiohttp.WSMsgType.BINARY:
                         await target.send_bytes(msg.data)
-            tasks = [asyncio.create_task(relay(browser, upstream)), asyncio.create_task(relay(upstream, browser))]
+            async def session_ended():
+                while sessions.get(r.cookies.get(COOKIE), 0) > time.monotonic():
+                    await asyncio.sleep(2)
+            tasks = [asyncio.create_task(relay(browser, upstream)), asyncio.create_task(relay(upstream, browser)), asyncio.create_task(session_ended())]
             try:
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             finally:
@@ -198,7 +216,11 @@ async def proxy(r):
 
 app = web.Application(middlewares=[access], client_max_size=32 * 1024**2 + 1)
 for method, path, handler in [
-    ("GET", "/login", login), ("POST", "/login", login), ("POST", "/logout", logout),
+    ("GET", "/login", login), ("POST", "/enroll", enroll),
+    ("POST","/devices/prepare",device_prepare), ("POST","/devices/register",device_register),
+    ("GET","/devices/{key:pc-[0-9a-f]+}",device_details),
+    ("GET","/devices/{key:pc-[0-9a-f]+}/kit.zip",kit), ("GET","/download/windows",desktop_download),
+    ("GET","/manage/{ws:ws_[0-9a-f]+}/{browse:tree|file}",manage), ("POST", "/login", login), ("POST", "/logout", logout),
     ("GET", "/", static), ("GET", "/ui/{file:.*}", static), ("GET", "/v1/workbench", workbench),
     ("POST", "/manage/projects", create), ("POST", "/manage/ssh", create),
     ("GET", "/manage/ssh-key", ssh_key),
@@ -210,9 +232,10 @@ for method, path, handler in [
 ]:
     app.router.add_route(method, path, handler)
 
-sock = Path("/run/astralops-portal/http.sock")
-sock.unlink(missing_ok=True)
-listener = socket.socket(socket.AF_UNIX)
-listener.bind(str(sock))
-os.chmod(sock, 0o660)
-web.run_app(app, sock=listener, access_log=None)
+if __name__ == "__main__":
+    sock = Path("/run/astralops-portal/http.sock")
+    sock.unlink(missing_ok=True)
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(sock))
+    os.chmod(sock, 0o660)
+    web.run_app(app, sock=listener, access_log=None)

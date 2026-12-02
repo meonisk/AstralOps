@@ -1,0 +1,167 @@
+"""Single-owner portal authentication. Only the local SSH operator can bootstrap TOTP."""
+import asyncio
+import base64
+import collections
+import hashlib
+import hmac
+import html
+import json
+import math
+import os
+import re
+import secrets
+import struct
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import bcrypt
+from aiohttp import web
+
+COOKIE = "__Host-astralops"
+sessions = {}
+attempts = collections.OrderedDict()
+pending = {}
+STATE = Path.home() / ".AstralOps/portal-auth.json"
+BOOT = Path("/etc/astralops-bootstrap.sha256")
+workers = asyncio.Semaphore(4)
+
+
+def page(content, status=200, headers=None):
+    return web.Response(text="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вход · AstralOps</title>
+<style>*{box-sizing:border-box}body{font:16px/1.5 system-ui;background:#101719;color:#edf5f2;max-width:28rem;margin:10vh auto;padding:24px}h1{font-size:1.75rem}label{display:block;margin-top:12px}input,button{width:100%;padding:12px;font:inherit;border:1px solid #536a64;border-radius:6px;background:#1a2828;color:white}button{background:#9eeace;color:#10271f;cursor:pointer;margin-top:16px}a{color:#9eeace}img{background:white;max-width:100%}code{overflow-wrap:anywhere}p[role=alert]{color:#ffb6a7}</style><main><h1>AstralOps</h1>""" + content + "</main></html>", content_type="text/html", status=status, headers=headers)
+
+
+def form(error="", status=200, wait=0, user="admin"):
+    otp = STATE.exists()
+    extra = ('<label>Код из приложения или резервный код<input name="code" autocomplete="one-time-code" required></label>'
+             if otp else '<label>Ключ первой настройки<input name="setup" type="password" required autocomplete="off"></label>'
+             '<p>На основном ПК запустите Copy-AstralOps-Setup-Key.cmd и вставьте ключ. Дальше появится QR-код для приложения.</p>')
+    return page((f'<p role="alert">{html.escape(error)}</p>' if error else "") +
+                '<form action="/login" method="post"><label>Логин<input name="user" autocomplete="username" required value="' +
+                html.escape(user[:100], quote=True) + '"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required autofocus></label>' +
+                extra + '<button>Продолжить</button></form>', status, {"Retry-After": str(wait)} if wait else None)
+
+
+def counter_for(seed, code):
+    if not re.fullmatch(r"[0-9]{6}", code):
+        return None
+    now = int(time.time()) // 30
+    for counter in (now, now - 1, now + 1):
+        digest = hmac.digest(base64.b32decode(seed), struct.pack(">Q", counter), "sha1")
+        offset = digest[-1] & 15
+        value = (struct.unpack(">I", digest[offset:offset+4])[0] & 0x7fffffff) % 1000000
+        if hmac.compare_digest(code, f"{value:06d}"):
+            return counter
+    return None
+
+
+def save(state):
+    tmp = STATE.with_suffix(".tmp")
+    with open(tmp, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, STATE)
+
+
+def prune(table):
+    for k in list(table):
+        if table[k][0] <= time.monotonic():
+            del table[k]
+
+
+def finish_login(response):
+    now = time.monotonic()
+    for key in list(sessions):
+        if sessions[key] <= now:
+            del sessions[key]
+    sid = secrets.token_urlsafe(32)
+    sessions[sid] = now + 43200
+    response.set_cookie(COOKIE, sid, max_age=43200, secure=True, httponly=True, samesite="Strict", path="/")
+    return response
+
+
+def prompt(seed, error=""):
+    uri = "otpauth://totp/" + quote("AstralOps:" + os.environ["ASTRALOPS_PUBLIC_HOST"], safe="") + "?issuer=AstralOps&secret=" + seed
+    png = subprocess.run(["qrencode", "-t", "PNG", "-o", "-"], input=uri.encode(), capture_output=True, check=True).stdout
+    return page('<h2>Подключите приложение-аутентификатор</h2><p>Добавьте аккаунт по QR-коду в Aegis, Google Authenticator или другом приложении TOTP.</p>'
+                '<img alt="QR-код настройки" src="data:image/png;base64,' + base64.b64encode(png).decode() + '">'
+                '<details><summary>Ввести ключ вручную</summary><code>' + seed + '</code></details>' + error +
+                '<form method="post" action="/enroll"><label>Первый шестизначный код<input name="code" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label><button>Подтвердить</button></form>')
+
+
+async def enroll(r):
+    prune(pending)
+    ticket = r.cookies.get("__Host-astral-enroll")
+    item = pending.get(ticket)
+    if STATE.exists() or not item or item[2] >= 6:
+        return form("Начните настройку заново.", 401)
+    if r.content_length is None or r.content_length > 4096:
+        raise web.HTTPBadRequest()
+    data = await r.post()
+    # Re-check after awaiting the request body so only one enrollment can commit.
+    if STATE.exists() or pending.get(ticket) is not item or item[2] >= 6:
+        return form("Начните вход заново.", 401)
+    item[2] += 1
+    counter = counter_for(item[1], str(data.get("code", "")).strip())
+    if counter is None:
+        return prompt(item[1], '<p role="alert">Код не подошёл. Включите автоматическое время на телефоне и введите текущий код.</p>')
+    codes = [secrets.token_hex(8) for _ in range(8)]
+    save({"seed":item[1], "used":counter, "recovery":[hashlib.sha256(c.encode()).hexdigest() for c in codes]})
+    pending.clear()
+    response = page('<h2>Второй фактор включён</h2><p>Сохраните одноразовые резервные коды в менеджер паролей. Они пригодятся при потере телефона.</p><pre>' +
+                    "\n".join(codes) + '</pre><a href="/">Открыть проекты</a>')
+    response.del_cookie("__Host-astral-enroll", path="/",)
+    return finish_login(response)
+
+
+async def login(r):
+    if r.method == "GET":
+        return form()
+    if r.content_length is None or r.content_length > 4096:
+        return form("Проверьте поля и повторите вход.", 400)
+    data = await r.post()
+    user = str(data.get("user",""))
+    pw = str(data.get("password","")).encode()
+    now = time.monotonic()
+    peer = r.headers.get("X-AstralOps-Peer", "local")
+    while attempts and next(iter(attempts.values()))[0] <= now:
+        attempts.popitem(last=False)
+    if peer not in attempts:
+        if len(attempts) >= 8192:
+            attempts.popitem(last=False)
+        attempts[peer] = [now + 60, 0]
+    bucket = attempts[peer]
+    if bucket[1] >= 12:
+        wait = max(1, math.ceil(bucket[0] - now))
+        return form(f"Слишком много попыток с этого адреса. Повторите через {wait} с.", 429, wait, user)
+    bucket[1] += 1
+    async with workers:
+        valid = user == "admin" and len(pw) <= 72 and await asyncio.to_thread(bcrypt.checkpw, pw, os.environ["ASTRALOPS_PASSWORD_HASH"].encode())
+    if valid and not STATE.exists():
+        digest = hashlib.sha256(str(data.get("setup","")).encode()).hexdigest()
+        if BOOT.is_file() and hmac.compare_digest(digest, BOOT.read_text().strip()):
+            prune(pending)
+            ticket = secrets.token_urlsafe(32)
+            seed = base64.b32encode(secrets.token_bytes(20)).decode()
+            pending[ticket] = [now + 600, seed, 0]
+            response = prompt(seed)
+            response.set_cookie("__Host-astral-enroll", ticket, max_age=600, secure=True, httponly=True, samesite="Strict", path="/")
+            return response
+    elif valid:
+        state = json.loads(STATE.read_text())
+        code = str(data.get("code","")).strip()
+        counter = counter_for(state["seed"], code)
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        if counter is not None and counter > state["used"]:
+            state["used"] = counter
+        elif digest in state["recovery"]:
+            state["recovery"].remove(digest)
+        else:
+            return form("Проверьте пароль и код. Если код уже использовался, дождитесь следующего.", 401, user=user)
+        save(state)
+        attempts.pop(peer, None)
+        return finish_login(web.HTTPSeeOther("/"))
+    return form("Не удалось войти. Проверьте введённые данные и попробуйте ещё раз.", 401, user=user)

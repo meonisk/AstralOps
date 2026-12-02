@@ -1,0 +1,37 @@
+{
+  "productName": "AstralOps Folder",
+  "identifier": "space.astralops.folder",
+  "version": "0.1.0",
+  "build": {
+    "frontendDist": "launch"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "share",
+        "title": "AstralOps · Папка этого ПК",
+        "url": "share.html",
+        "width": 680,
+        "height": 720
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'",
+      "capabilities": [
+        {
+          "identifier": "owner-local",
+          "windows": [
+            "share"
+          ],
+          "permissions": [
+            "core:default"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

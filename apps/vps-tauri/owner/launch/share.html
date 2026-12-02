@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Папка этого компьютера</title
+  ><style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #101719;
+      color: #edf5f2;
+      font: 15px/1.45 system-ui;
+      max-width: 640px;
+      margin: auto;
+      padding: 24px;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 6px 0;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+    }
+    form {
+      display: grid;
+      gap: 12px;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: end;
+    }
+    .row label {
+      min-width: 0;
+      flex: 1;
+    }
+    button,
+    input {
+      font: inherit;
+      background: #20312e;
+      border: 1px solid #536a64;
+      color: white;
+      padding: 9px;
+      border-radius: 5px;
+      width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    .primary {
+      background: #9eeace;
+      color: #10271f;
+    }
+    #pick {
+      width: auto;
+    }
+    small {
+      color: #abc0bb;
+    }
+    #error {
+      color: #ffb6a7;
+    }
+    code {
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <main>
+    <small>AstralOps · Этот компьютер</small>
+    <h1>Предоставить папку</h1>
+    <p>
+      Задачи будут выполняться в локальном Docker-контейнере. Выберите папку,
+      доступную для чтения и записи, и выделите ресурсы.
+    </p>
+    <form>
+      <div class="row">
+        <label>Папка проекта<input id="folder" required readonly /></label
+        ><button id="pick" type="button">Выбрать…</button>
+      </div>
+      <div class="row">
+        <label
+          >IPv4 этого ПК в сети VPS или VPN<input
+            id="address"
+            placeholder="10.0.0.5"
+            required /></label
+        ><label
+          >Порт<input
+            id="port"
+            type="number"
+            value="2222"
+            min="1"
+            max="65535"
+            required
+        /></label>
+      </div>
+      <div class="row">
+        <label
+          >CPU, ядер<input
+            id="cpu"
+            type="number"
+            min="1"
+            max="128"
+            value="1"
+            required /></label
+        ><label
+          >Память, МиБ<input
+            id="ram"
+            type="number"
+            min="128"
+            max="262144"
+            value="512"
+            required
+        /></label>
+      </div>
+      <button class="primary" id="start" disabled>Предоставить доступ</button>
+    </form>
+    <p id="status" role="status">Проверка комплекта…</p>
+    <p id="error" role="alert"></p>
+    <div id="connected" hidden>
+      <label>Ключ контейнера<input id="key" readonly /></label>
+      <p>
+        В мастере AstralOps выберите <b>Загрузить connection.json</b>. Файл
+        сохранён рядом с этим приложением.
+      </p>
+    </div>
+    <button id="stop" hidden>Остановить доступ на этом ПК</button>
+  </main>
+  <script src="share.js"></script>
+</html>

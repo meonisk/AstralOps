@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { LockKeyhole, Plus, TerminalSquare } from "lucide-react";
+import { LockKeyhole, TerminalSquare } from "lucide-react";
 import type {
   PrivateCLI,
   WorkbenchState,
@@ -12,7 +12,9 @@ import "./i18n";
 import "./styles.css";
 import "./vps.css";
 
-import { CreateProject, ProjectTools } from "./VpsProjects";
+import { FileTree, FilePreview } from "./VpsExplorer";
+import { Connect } from "./VpsConnect";
+import { ProjectTools } from "./VpsProjects";
 
 const hosted = location.protocol === "https:";
 const token = hosted
@@ -107,11 +109,49 @@ function ProjectForm({
   );
 }
 
+function source(ws: Workspace) {
+  const item = ws as Workspace & { machine?: string; resource_mode?: string };
+  const names: Record<string, string> = {
+    folder: "папка",
+    vm: "виртуальная машина",
+    host: "хост",
+    container: "контейнер",
+    ssh: "SSH-проект",
+  };
+  return (
+    [item.machine, names[item.resource_mode || ""]]
+      .filter(Boolean)
+      .join(" · ") || "SSH-проект"
+  );
+}
 function Console() {
   const [state, setState] = useState<WorkbenchState | null>(null);
   const [chosen, setChosen] = useState("");
   const [client, setClient] = useState<PrivateCLI>("codex");
   const [selectedTab, setSelectedTab] = useState("");
+  const [pane, setPane] = useState<"terminal" | "file" | "settings">(
+    "terminal",
+  );
+  const [file, setFile] = useState("");
+  const [revision, setRevision] = useState(0);
+  const remembered = useRef(
+    new Map<string, { file: string; pane: typeof pane; terminal: string }>(),
+  );
+  function selectProject(id: string) {
+    if (project)
+      remembered.current.set(project.id, {
+        file,
+        pane,
+        terminal: tab?.terminal_id || "",
+      });
+    const previous = remembered.current.get(id);
+    setChosen(id);
+    setFile(previous?.file || "");
+    setPane(previous?.pane || "terminal");
+    setSelectedTab(previous?.terminal || "");
+    setError("");
+    setAdding(false);
+  }
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -162,6 +202,7 @@ function Console() {
         client,
       );
       setSelectedTab(result.terminal_id);
+      setPane("terminal");
       setState(await api.workbench());
     } catch (err) {
       setError(String(err));
@@ -182,7 +223,7 @@ function Console() {
       setBusy(false);
     }
   }
-  const Form = hosted ? CreateProject : ProjectForm;
+  const Form = hosted ? Connect : ProjectForm;
   return (
     <main className="vps-console">
       <header>
@@ -203,112 +244,202 @@ function Console() {
         </p>
       ) : (
         <>
-          <section className="console-controls">
-            <label>
-              Проект
-              <select
-                disabled={busy || !projects.length}
-                value={project?.id || ""}
-                onChange={(e) => {
-                  setChosen(e.target.value);
-                  setError("");
-                }}
-              >
-                {!projects.length && <option>Нет SSH-проектов</option>}
-                {projects.map((ws) => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              aria-label="Добавить проект"
-              title="Добавить проект"
-              disabled={busy}
-              onClick={() => setAdding(true)}
-            >
-              <Plus size={18} />
-            </button>
-            <label>
-              Агент
-              <select
-                disabled={busy}
-                value={client}
-                onChange={(e) => setClient(e.target.value as PrivateCLI)}
-              >
-                {Object.entries(clients).map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              className="launch"
-              disabled={!project || busy}
-              onClick={() => void launch()}
-            >
-              <LockKeyhole size={15} /> Запустить приватно
-            </button>
-          </section>
-          {adding && (
-            <Form
-              cancel={() => setAdding(false)}
-              done={(ws) => {
-                setState(
-                  (s) =>
-                    s && { ...s, workspaces: { ...s.workspaces, [ws.id]: ws } },
-                );
-                setChosen(ws.id);
-                setAdding(false);
-              }}
-            />
-          )}
-          {hosted && project && (
-            <ProjectTools key={project.id} id={project.id} />
-          )}
-          {(error || syncError) && <p role="alert">{error || syncError}</p>}
-          <section className="console-terminal">
-            <div className="console-tabs">
-              <strong>Терминал</strong>
-              {tabs.map((t, i) => (
-                <button
-                  key={t.terminal_id}
-                  aria-pressed={t === tab}
-                  onClick={() => setSelectedTab(t.terminal_id)}
-                >
-                  {clients[t.shell as PrivateCLI]} · {i + 1}
+          <div className="workbench-grid">
+            <aside className="project-sidebar">
+              <div className="side-heading">
+                <h2>Проекты</h2>
+                <button disabled={busy} onClick={() => setAdding(true)}>
+                  + Создать
                 </button>
-              ))}
-              {tab && (
-                <button
-                  className="stop"
-                  disabled={busy}
-                  onClick={() => void stop()}
-                >
-                  Завершить сеанс
-                </button>
-              )}
-            </div>
-            <div className="terminal-body">
-              {tab && project ? (
-                <TerminalTab
-                  key={tab.terminal_id}
-                  active
-                  api={api}
-                  workspace={project}
-                  terminalId={tab.terminal_id}
-                  onReady={noop}
-                  onTitleChange={noop}
+              </div>
+              <nav aria-label="Проекты">
+                {projects.map((ws) => {
+                  const count = Object.values(
+                    state?.terminal_tabs || {},
+                  ).filter(
+                    (t) =>
+                      t.workspace_id === ws.id &&
+                      t.status === "open" &&
+                      Object.hasOwn(clients, t.shell || ""),
+                  ).length;
+                  return (
+                    <button
+                      disabled={busy}
+                      key={ws.id}
+                      aria-current={project?.id === ws.id ? "page" : undefined}
+                      onClick={() => selectProject(ws.id)}
+                    >
+                      <span>{ws.name}</span>
+                      <small>
+                        {source(ws)} ·{" "}
+                        {count ? count + " сеанс." : "Нет сеансов"}
+                      </small>
+                    </button>
+                  );
+                })}
+              </nav>
+              {hosted && project && (
+                <FileTree
+                  key={project.id}
+                  id={project.id}
+                  revision={revision}
+                  selected={pane === "file" ? file : ""}
+                  choose={(p) => {
+                    setFile(p);
+                    setPane("file");
+                    setAdding(false);
+                  }}
                 />
-              ) : (
+              )}
+              {hosted && (
+                <a href="/download/windows">Скачать клиент для другого ПК</a>
+              )}
+            </aside>
+            <article className="project-main">
+              {project && !adding && (
+                <div className="project-title">
+                  <small>{source(project)}</small>
+                  <h1>{project.name}</h1>
+                </div>
+              )}
+              {adding && (
+                <Form
+                  cancel={() => setAdding(false)}
+                  done={(ws) => {
+                    setState(
+                      (s) =>
+                        s && {
+                          ...s,
+                          workspaces: { ...s.workspaces, [ws.id]: ws },
+                        },
+                    );
+                    selectProject(ws.id);
+                    setAdding(false);
+                  }}
+                />
+              )}
+              {!adding && project && (
+                <>
+                  <nav className="view-tabs" aria-label="Раздел проекта">
+                    <button
+                      aria-pressed={pane === "terminal"}
+                      onClick={() => setPane("terminal")}
+                    >
+                      Терминалы · {tabs.length}
+                    </button>
+                    {file && (
+                      <button
+                        aria-pressed={pane === "file"}
+                        onClick={() => setPane("file")}
+                      >
+                        Файл · {file.split("/").pop()}
+                      </button>
+                    )}
+                    {hosted && (
+                      <button
+                        aria-pressed={pane === "settings"}
+                        onClick={() => setPane("settings")}
+                      >
+                        Файлы и окружение
+                      </button>
+                    )}
+                  </nav>
+                  {pane === "settings" && (
+                    <ProjectTools
+                      key={project.id}
+                      id={project.id}
+                      changed={() => setRevision((v) => v + 1)}
+                    />
+                  )}
+                  {pane === "file" && file && (
+                    <FilePreview
+                      key={project.id + ":" + file}
+                      id={project.id}
+                      path={file}
+                    />
+                  )}
+                  {pane === "terminal" && (
+                    <div className="console-controls">
+                      <label>
+                        Агент
+                        <select
+                          value={client}
+                          onChange={(e) =>
+                            setClient(e.target.value as PrivateCLI)
+                          }
+                          disabled={busy}
+                        >
+                          {Object.entries(clients).map(([v, n]) => (
+                            <option key={v} value={v}>
+                              {n}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        className="launch"
+                        onClick={() => void launch()}
+                        disabled={busy}
+                      >
+                        <LockKeyhole size={15} />
+                        Новый приватный сеанс
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+              {(error || syncError) && <p role="alert">{error || syncError}</p>}
+              {!adding && pane === "terminal" && project && (
+                <section className="console-terminal">
+                  <div className="console-tabs">
+                    <strong>Открытые сеансы</strong>
+                    {tabs.map((t, i) => (
+                      <button
+                        key={t.terminal_id}
+                        aria-pressed={t === tab}
+                        onClick={() => setSelectedTab(t.terminal_id)}
+                      >
+                        {clients[t.shell as PrivateCLI]} · {i + 1}
+                      </button>
+                    ))}
+                    {tab && (
+                      <button
+                        className="stop"
+                        disabled={busy}
+                        onClick={() => void stop()}
+                      >
+                        Завершить сеанс
+                      </button>
+                    )}
+                  </div>
+                  <div className="terminal-body">
+                    {tab && project ? (
+                      <TerminalTab
+                        key={tab.terminal_id}
+                        active
+                        api={api}
+                        workspace={project}
+                        terminalId={tab.terminal_id}
+                        onReady={noop}
+                        onTitleChange={noop}
+                      />
+                    ) : (
+                      <p>
+                        У этого проекта пока нет открытого терминала. Выберите
+                        агента выше и нажмите «Новый приватный сеанс».
+                      </p>
+                    )}
+                  </div>
+                </section>
+              )}
+              {!project && !adding && (
                 <p>
-                  Выберите проект и запустите агента, чтобы открыть терминал.
+                  Создайте первый проект, чтобы открыть файлы и запустить
+                  агента.
                 </p>
               )}
-            </div>
-          </section>
+            </article>
+          </div>
         </>
       )}
     </main>

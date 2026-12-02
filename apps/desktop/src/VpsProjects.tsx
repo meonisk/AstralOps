@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { Workspace } from "@astralops/protocol";
 
-async function request<T>(
+export async function request<T>(
   path: string,
   method = "GET",
   data?: object | File,
@@ -28,111 +27,19 @@ async function request<T>(
   return response.json();
 }
 
-export function CreateProject({
-  done,
-  cancel,
+type Info = {
+  mode?: string;
+  running: boolean;
+  files: string[];
+  publicKey: string;
+};
+export function ProjectTools({
+  id,
+  changed,
 }: {
-  done: (ws: Workspace) => void;
-  cancel: () => void;
+  id: string;
+  changed: () => void;
 }) {
-  const [ssh, setSSH] = useState(false);
-  const [publicKey, setPublicKey] = useState("");
-  useEffect(() => {
-    if (ssh)
-      request<{ key: string }>("/manage/ssh-key")
-        .then((data) => setPublicKey(data.key))
-        .catch((e) => setError(String(e)));
-  }, [ssh]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  return (
-    <form
-      className="project-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const data = Object.fromEntries(new FormData(e.currentTarget));
-        setBusy(true);
-        setError("");
-        try {
-          done(
-            await request<Workspace>(
-              ssh ? "/manage/ssh" : "/manage/projects",
-              "POST",
-              data,
-            ),
-          );
-        } catch (err) {
-          setError(String(err));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <h2>Создать проект</h2>
-      <label>
-        Окружение
-        <select
-          value={ssh ? "ssh" : "container"}
-          onChange={(e) => setSSH(e.target.value === "ssh")}
-        >
-          <option value="container">Изолированный контейнер на VPS</option>
-          <option value="ssh">Существующий SSH-сервер</option>
-        </select>
-      </label>
-      <label>
-        Имя проекта
-        <input required name="name" maxLength={100} autoFocus />
-      </label>
-      {ssh && (
-        <>
-          <label>
-            Адрес или SSH-алиас
-            <input name="endpoint" required placeholder="agent@server" />
-          </label>
-          <label>
-            Порт
-            <input
-              type="number"
-              name="port"
-              defaultValue="22"
-              min="1"
-              max="65535"
-              required
-            />
-          </label>
-          <label>
-            Каталог проекта
-            <input name="cwd" defaultValue="/workspace" required />
-          </label>
-          <label>
-            Публичный SSH-ключ AstralOps
-            <input
-              readOnly
-              value={publicKey}
-              onFocus={(e) => e.target.select()}
-            />
-            Добавьте его в ~/.ssh/authorized_keys пользователя проекта на
-            целевом сервере.
-          </label>
-          <label>
-            Публичный ключ целевого сервера
-            <input name="hostKey" placeholder="ssh-ed25519 AAAA…" />
-            Скопируйте /etc/ssh/ssh_host_ed25519_key.pub с этого сервера. Для
-            уже настроенного SSH-алиаса оставьте поле пустым.
-          </label>
-        </>
-      )}
-      <button disabled={busy}>{busy ? "Создание…" : "Создать"}</button>
-      <button type="button" onClick={cancel} disabled={busy}>
-        Отмена
-      </button>
-      {error && <p role="alert">{error}</p>}
-    </form>
-  );
-}
-
-type Info = { running: boolean; files: string[]; publicKey: string };
-export function ProjectTools({ id }: { id: string }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -161,6 +68,7 @@ export function ProjectTools({ id }: { id: string }) {
     try {
       setInfo(await task());
       setMessage(success);
+      changed();
     } catch (e) {
       setError(String(e));
       try {
@@ -188,6 +96,26 @@ export function ProjectTools({ id }: { id: string }) {
       return result;
     }, "Загружено файлов: " + files.length);
   }
+  if (info?.mode)
+    return (
+      <section className="project-tools">
+        <h2>Подключённый компьютер</h2>
+        <p>
+          {
+            (
+              {
+                folder: "Папка в контейнере владельца",
+                vm: "Гостевая виртуальная машина",
+                host: "Linux-хост",
+                ssh: "SSH-сервер",
+              } as Record<string, string>
+            )[info.mode]
+          }
+          . Управление ресурсами и отзыв доступа выполняются на предоставляющем
+          компьютере.
+        </p>
+      </section>
+    );
   return (
     <section className="project-tools">
       <div className="tools-head">
@@ -252,16 +180,6 @@ export function ProjectTools({ id }: { id: string }) {
               }}
             />
           </div>
-          {info.files.length > 0 && (
-            <details>
-              <summary>Содержимое /workspace ({info.files.length})</summary>
-              <ul>
-                {info.files.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-            </details>
-          )}
           <details>
             <summary>Подключить GitHub-репозиторий</summary>
             <form
