@@ -4,7 +4,7 @@ use Fcntl qw(O_RDONLY O_DIRECTORY O_NOFOLLOW O_NONBLOCK);
 use Encode qw(decode FB_CROAK);
 use JSON::PP;
 binmode STDOUT, ':raw';
-my ($root, $mode, @parts) = @ARGV;
+my ($root, $mode, $offset, @parts) = @ARGV;
 die "Invalid root" unless $root =~ m{^/};
 chdir $root or die "Project directory unavailable";
 my $leaf = $mode eq 'file' ? pop @parts : undef;
@@ -28,19 +28,22 @@ if ($mode eq 'file') {
 } else {
     opendir(my $dir, '.') or die "Directory unavailable";
     my @entries;
+    my $seen = 0;
+    my $more = 0;
     while (defined(my $name = readdir $dir)) {
         next if $name eq '.' || $name eq '..';
+        next if $seen++ < $offset;
+        if (@entries >= 200) { $more = 1; last; }
         my @stat = lstat $name;
         next unless @stat;
         my $kind = -l _ ? 'link' : -d _ ? 'dir' : -f _ ? 'file' : 'special';
         my $label = eval { decode('UTF-8', $name, FB_CROAK) };
         next unless defined $label;
         push @entries, {name => $label, kind => $kind, size => $stat[7]};
-        last if @entries > 1000;
+
     }
-    my $limited = @entries > 1000;
-    pop @entries if $limited;
+
     $result = {entries => [sort { ($b->{kind} eq 'dir') <=> ($a->{kind} eq 'dir') || lc($a->{name}) cmp lc($b->{name}) } @entries],
-        truncated => $limited ? JSON::PP::true : JSON::PP::false};
+        next_offset => $seen - ($more ? 1 : 0), truncated => $more ? JSON::PP::true : JSON::PP::false};
 }
 print JSON::PP->new->utf8->encode($result);

@@ -188,7 +188,7 @@ export function Connect({
           </span>
         </button>
       ))}
-      {status && <p role="status">{status}</p>}
+      {status && <p role="status"><progress aria-label={status} /> {status}</p>}
       {error && <p role="alert">{error}</p>}
       {error && retry.current && (
         <button onClick={() => void register(retry.current!)}>

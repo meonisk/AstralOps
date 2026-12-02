@@ -72,13 +72,15 @@ def mode_for(ws):
     return "ssh"
 
 
-def browse(ws, mode, relative):
+def browse(ws, mode, relative, offset=0):
+    if offset < 0:
+        raise ValueError("Неверная позиция списка")
     parts = relative.split("/") if relative else []
     if len(relative) > 2048 or any(x in (".", "..", "") or "\x00" in x for x in parts):
         raise ValueError("Путь должен находиться внутри проекта")
     if mode == "file" and not parts:
         raise ValueError("Выберите файл")
-    params = ["perl", "-", ws["ssh"]["remote_cwd"], mode, *parts]
+    params = ["perl", "-", ws["ssh"]["remote_cwd"], mode, str(offset), *parts]
     if mode_for(ws) == "container":
         stack, _ = projects.stack_for(ws)
         cmd = ["docker", "exec", "-i", "-u", "1000:1000", stack+"-workspace-1", *params]

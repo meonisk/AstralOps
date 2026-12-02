@@ -7,7 +7,7 @@ type Entry = {
   kind: "dir" | "file" | "link" | "special";
   size: number;
 };
-type Listing = { entries: Entry[]; truncated: boolean };
+type Listing = { entries: Entry[]; truncated: boolean; next_offset?: number };
 type Preview = { text: string | null; truncated: boolean; size: number };
 
 function Branch({
@@ -42,10 +42,13 @@ function Branch({
       live = false;
     };
   }, [id, path]);
+  const [loadingMore,setLoadingMore] = useState(false);
+  const [pageError,setPageError] = useState("");
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <small>Чтение каталога…</small>;
   return (
     <ul className="file-branch">
+      {!path && <li><small>Папка доступна · показано {data.entries.length}</small></li>}
       {data.entries.length === 0 && (
         <li>
           <small>Папка пуста</small>
@@ -104,7 +107,18 @@ function Branch({
       })}
       {data.truncated && (
         <li>
-          <small>Показана первая тысяча записей</small>
+          <button disabled={loadingMore || data.next_offset === undefined} onClick={async () => {
+            setLoadingMore(true);
+            setPageError("");
+            try {
+              const more = await request<Listing>("/manage/"+id+"/tree?path="+encodeURIComponent(path)+"&offset="+data.next_offset);
+              const entries = new Map([...data.entries,...more.entries].map(entry => [entry.name,entry]));
+              setData({...more, entries:[...entries.values()]});
+            } catch (e) { setPageError(String(e)); }
+            finally { setLoadingMore(false); }
+          }}>Показать ещё</button>
+          {loadingMore && <progress aria-label="Чтение каталога"/>}
+          {pageError && <p role="alert">{pageError}</p>}
         </li>
       )}
     </ul>

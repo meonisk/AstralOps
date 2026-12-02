@@ -162,7 +162,7 @@ async def kit(r):
 
 
 async def desktop_download(r):
-    raise web.HTTPFound("https://github.com/meonisk/AstralOps/releases/download/v0.5.0/AstralOps-Windows-x64-portable.zip")
+    raise web.HTTPFound("https://github.com/meonisk/AstralOps/releases/download/v0.5.1/AstralOps-Windows-x64-portable.zip")
 
 
 async def manage(r):
@@ -173,7 +173,7 @@ async def manage(r):
     action = r.match_info.get("action")
     async with busy:
         if r.match_info.get("browse"):
-            result = await asyncio.to_thread(devices.browse,ws,r.match_info["browse"],r.query.get("path",""))
+            result = await asyncio.to_thread(devices.browse,ws,r.match_info["browse"],r.query.get("path",""),int(r.query.get("offset","0")))
             return web.json_response(result)
         mode = devices.mode_for(ws)
         if mode != "container" and not action:
@@ -205,8 +205,14 @@ async def resume_terminal(r):
         if tabs:
             return web.json_response({"terminal_id":tabs[-1]["terminal_id"]})
         path = "/v1/workspaces/" + wid
-        await asyncio.to_thread(projects.core, path + "/connect", {}, 150)
-        result = await asyncio.to_thread(projects.core, path + "/private-cli/" + client, {})
+        try:
+            await asyncio.to_thread(projects.core, path + "/connect", {}, 150)
+        except HTTPError:
+            return web.json_response({"message":"Не удалось подключить рабочее окружение. Проверьте, что предоставляющий компьютер и окружение включены, и повторите запуск."},status=502)
+        try:
+            result = await asyncio.to_thread(projects.core, path + "/private-cli/" + client, {}, 90)
+        except HTTPError:
+            return web.json_response({"message":f"Проект подключён, но служба VPS не запустила {client}. Повторите запуск из раздела Терминалы."},status=502)
         return web.json_response({"terminal_id":result["terminal_id"]})
 
 

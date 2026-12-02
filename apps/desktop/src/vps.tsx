@@ -262,12 +262,17 @@ function Console() {
     if (pane !== "terminal" || paused || tab) return;
     void launch(true);
   }, [project?.id]);
+  const [operation, setOperation] = useState("");
   async function launch(resume = false) {
     if (!project || busy) return;
     setBusy(true);
     setError("");
     try {
-      if (!resume) await api.connectWorkspace(project.id);
+      setOperation("Подключаем проект и готовим сеанс " + clients[client] + "…");
+      if (!resume) {
+        await api.connectWorkspace(project.id);
+        setOperation("Проект подключён. Запускаем " + clients[client] + "…");
+      }
       const result = resume
         ? await request<{ terminal_id: string }>(
             "/manage/" + project.id + "/resume/" + client,
@@ -281,6 +286,7 @@ function Console() {
     } catch (err) {
       setError(String(err));
     } finally {
+      setOperation("");
       setBusy(false);
     }
   }
@@ -305,7 +311,7 @@ function Console() {
         <span>
           <TerminalSquare size={22} /> AstralOps
         </span>
-        <small>VPS</small>
+        <small>VPS · {location.hostname}</small>
         {hosted && (
           <form action="/logout" method="post">
             <button>Выйти</button>
@@ -464,6 +470,7 @@ function Console() {
                   )}
                 </>
               )}
+              {operation && <p role="status"><progress aria-label={operation} /> {operation}</p>}
               {(error || syncError) && <p role="alert">{error || syncError}</p>}
               {!adding && pane === "terminal" && project && (
                 <section className="console-terminal">

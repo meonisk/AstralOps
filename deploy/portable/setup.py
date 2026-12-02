@@ -44,6 +44,34 @@ class ConfirmKey(paramiko.MissingHostKeyPolicy):
         client.save_host_keys(str(BASE / "known_hosts"))
 
 
+def remember(ip):
+    ip = str(ipaddress.IPv4Address(ip))
+    folder = BASE / "servers" / ip
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "paired").touch()
+    target = BASE / "selected-server.txt"
+    tmp = target.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(f"https://{ip}:9443", encoding="ascii")
+    tmp.replace(target)
+
+
+def saved_servers():
+    ips = set()
+    for flag in (BASE / "servers").glob("*/paired"):
+        try: ips.add(str(ipaddress.IPv4Address(flag.parent.name)))
+        except ValueError: pass
+    previous = BASE / "selected-server.txt"
+    if previous.is_file():
+        match = re.fullmatch(r"https://([0-9.]+):9443", previous.read_text().strip())
+        if match:
+            old = str(ipaddress.IPv4Address(match[1]))
+            folder = BASE / "servers" / old
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "paired").touch()
+            ips.add(old)
+    return sorted(ips, key=ipaddress.IPv4Address)
+
+
 def install(ip, username, password, ask, status):
     ip = str(ipaddress.IPv4Address(ip))
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,31}", username) or not password:
@@ -70,7 +98,14 @@ def install(ip, username, password, ask, status):
             try:
                 status("Передаём серверный комплект…")
                 with client.open_sftp() as sftp:
-                    sftp.put(str(BUNDLE), stage + "/server.tar.gz")
+                    last = -1
+                    def transferred(sent, total):
+                        nonlocal last
+                        percent = sent * 100 // max(total, 1)
+                        if percent != last:
+                            last = percent
+                            status(f"Передача серверного комплекта · {percent}%", percent)
+                    sftp.put(str(BUNDLE), stage + "/server.tar.gz", callback=transferred)
                 status("Устанавливаем службы и собираем окружения. Это может занять несколько минут…")
                 command = f"cd {stage} && tar -xzf server.tar.gz && " + sudo + "sh -c " + shlex.quote(
                     "umask 077; bash bootstrap.sh " + ip + " </dev/null >/var/log/astralops-install.log 2>&1")
@@ -96,10 +131,7 @@ def install(ip, username, password, ask, status):
             credentials = remote(client, sudo + "sh -c " + shlex.quote(command), auth).decode().splitlines()
             if len(credentials) == 2:
                 protect(ip, credentials)
-        target = BASE / "selected-server.txt"
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(origin, encoding="ascii")
-        tmp.replace(target)
+        remember(ip)
 
 
 def protect(ip, credentials):
@@ -122,10 +154,24 @@ def main():
     root.title("AstralOps · Подключение VPS")
     panel = ttk.Frame(root, padding=24)
     panel.pack(fill="both", expand=True)
+    saved = saved_servers()
+    profile_buttons=[]
+    if saved:
+        ttk.Label(panel,text="Мои VPS",font=("Segoe UI",16)).pack(anchor="w")
+        def select(ip):
+            nonlocal finished
+            remember(ip)
+            finished=True
+            root.destroy()
+        for ip in saved:
+            saved_button=ttk.Button(panel,text="Открыть "+ip,command=lambda value=ip:select(value))
+            saved_button.pack(fill="x",pady=2)
+            profile_buttons.append(saved_button)
+        ttk.Separator(panel).pack(fill="x",pady=10)
     ttk.Label(panel,text="Подключить Linux VPS",font=("Segoe UI",16)).pack(anchor="w")
     ttk.Label(panel,text="Для новой установки нужна Ubuntu 24.04 x86-64 и учётная запись с правами root или sudo. Для готовой панели достаточно доступа по SSH.",wraplength=390).pack(anchor="w",pady=8)
     fields=[]
-    for label,default in [("IPv4 сервера",""),("Пользователь SSH","root"),("Пароль SSH","")]:
+    for label,default in [("IPv4 сервера",os.environ.get("ASTRALOPS_SETUP_IP","")),("Пользователь SSH","root"),("Пароль SSH","")]:
         ttk.Label(panel,text=label).pack(anchor="w")
         entry=ttk.Entry(panel,width=48,show="•" if len(fields)==2 else "")
         entry.insert(0,default)
@@ -142,22 +188,36 @@ def main():
         root.after(0,prompt)
         event.wait()
         return choice[0]
+    bar=ttk.Progressbar(panel)
+    def report(text,percent=None):
+        def draw():
+            msg.set(text)
+            bar.stop()
+            if percent is None:
+                bar.configure(mode="indeterminate")
+                bar.start(16)
+            else:
+                bar.configure(mode="determinate",value=percent)
+        root.after(0,draw)
     def worker(args):
         nonlocal finished
         try:
-            install(*args,ask,lambda text:root.after(0,msg.set,text))
+            install(*args,ask,report)
         except Exception as exc:
             text="Неверное имя пользователя или пароль SSH." if isinstance(exc,paramiko.AuthenticationException) else str(exc)
+            root.after(0,bar.stop)
+            root.after(0,bar.pack_forget)
             root.after(0,msg.set,text)
-            root.after(0,lambda:button.config(state="normal"))
+            root.after(0,lambda:[b.config(state="normal") for b in [button,*profile_buttons]])
         else:
             finished=True
             root.after(0,root.destroy)
     def submit(*_):
         if button.instate(["disabled"]):return
         args=[field.get() for field in fields]
+        bar.pack(fill="x",pady=5)
         fields[2].delete(0,"end")
-        button.config(state="disabled")
+        for b in [button,*profile_buttons]: b.config(state="disabled")
         threading.Thread(target=worker,args=(args,),daemon=True).start()
     button=ttk.Button(panel,text="Подключить и настроить",command=submit)
     button.pack(fill="x",pady=6)

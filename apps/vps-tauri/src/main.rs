@@ -76,9 +76,17 @@ fn main() {
         .setup(|app|{
             let mut cfg=app.config().app.windows[0].clone();
             let server=selected_server()?;
+            let menu=tauri::menu::MenuBuilder::new(app).text("vps-list","Мои VPS · открыть или добавить").build()?;
+            app.set_menu(menu)?;
+            app.on_menu_event(|_,event| {
+                if event.id().as_ref()=="vps-list" {
+                    if let Ok(exe)=std::env::current_exe(){let _=std::process::Command::new(exe).arg("--setup").spawn();}
+                }
+            });
             if let Some(ref url)=server{
                 if url.scheme()!="https" || !url.username().is_empty()||url.password().is_some(){return Err("Expected an HTTPS server".into())}
                 astralops_folder::set_portal(url);
+                cfg.title=format!("AstralOps · {}",url.host_str().unwrap_or("VPS"));
                 cfg.url=tauri::WebviewUrl::External(url.clone());
             }
             let mut builder=WebviewWindowBuilder::from_config(app,&cfg)?;
