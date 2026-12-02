@@ -1,9 +1,21 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { Button, IconButton, Theme } from "@radix-ui/themes";
+import "@radix-ui/themes/tokens/base.css";
+import "@radix-ui/themes/tokens/colors/blue.css";
+import "@radix-ui/themes/tokens/colors/slate.css";
+import "@radix-ui/themes/components.css";
+import { lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, Check, ChevronDown, FileDiff, LoaderCircle, MessageSquare, TerminalSquare } from "lucide-react";
 import type { PrivateCLI } from "@astralops/protocol";
 import { request } from "./VpsProjects";
 import { AgentSettings, defaultPrefs, type AgentPrefs, type AgentCatalog } from "./VpsAgentSettings";
 import { FilePatch } from "./VpsHistory";
+
+function subscribeAppearance(update:()=>void){
+  const observer=new MutationObserver(update);
+  observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+  return ()=>observer.disconnect();
+}
+const appearance=()=>document.documentElement.dataset.theme==="dark"?"dark":"light";
 
 export const clientNames: Record<PrivateCLI,string> = { codex:"Codex", claude:"Claude Code", agy:"Antigravity" };
 export type ChangedFile = { path:string; revision:number };
@@ -95,8 +107,8 @@ function InteractionForm({card,base}:{card:Interaction;base:string}){
       {q.free && <input aria-label={q.options.length?"Свой ответ":q.title} placeholder="Ваш ответ" type={q.secret?"password":"text"}
         autoComplete="off" maxLength={4096} value={custom[q.id] || ""} onChange={e=>typeAnswer(q,e.target.value)}/>}
     </fieldset>)}
-    <div><button disabled={state!=="idle" || card.questions.some(q=>!answers[q.id].length || answers[q.id].length>32)}>{state==="sending"?"Отправляем…":state==="sent"?"Передано агенту":"Отправить выбор"}</button>
-      <button type="button" disabled={state!=="idle"} onClick={()=>void reply(true)}>Пропустить</button></div>{error && <p role="alert">{error}</p>}
+    <div><Button type="submit" size="2" disabled={state!=="idle" || card.questions.some(q=>!answers[q.id].length || answers[q.id].length>32)}>{state==="sending"?"Отправляем…":state==="sent"?"Передано агенту":"Отправить выбор"}</Button>
+      <Button type="button" variant="soft" color="gray" disabled={state!=="idle"} onClick={()=>void reply(true)}>Пропустить</Button></div>{error && <p role="alert">{error}</p>}
   </form>;
 }
 const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base,root,openFile}:{root:string;openFile:(p:string)=>void;openTask:(turn:number)=>void;turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
@@ -112,7 +124,7 @@ const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base,roo
         <code>{op.name}</code><span>{op.state==="failed"?"Ошибка":op.state==="running"?(turn.status==="running"?"Выполняется":"Без результата"):"Готово"}{op.exit!=null && " · код "+op.exit}{op.ms!=null && " · "+elapsed(op.ms)}{op.lines!=null && " · строк в выводе: "+op.lines}</span>
       </li>)}</ul></details>}
       {turn.progress && <p className="chat-progress-note">{turn.progress}</p>}
-      {turn.status==="running" ? turn.interaction?<div className="task-request">{turn.interaction.terminalOnly?<div className="chat-interaction"><strong>{turn.interaction.title}</strong><span>Агент ждёт ответа в терминале этой задачи.</span></div>:<InteractionForm key={turn.interaction.ticket} base={base} card={turn.interaction}/>}<button className="task-terminal-action" onClick={()=>openTask(turn.id)}><TerminalSquare size={15}/> Ответить в терминале задачи</button></div>:<div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
+      {turn.status==="running" ? turn.interaction?<div className="task-request">{turn.interaction.terminalOnly?<div className="chat-interaction"><strong>{turn.interaction.title}</strong><span>Агент ждёт ответа в терминале этой задачи.</span></div>:<InteractionForm key={turn.interaction.ticket} base={base} card={turn.interaction}/>}<Button size="2" variant="surface" className="task-terminal-action" onClick={()=>openTask(turn.id)}><TerminalSquare size={15}/> Ответить в терминале задачи</Button></div>:<div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
         turn.status==="failed" ? <p role="alert">{turn.answer}</p> :
         <div className="chat-markdown"><Suspense fallback={<p>{turn.answer}</p>}>
           <Markdown text={turn.answer} root={root} openFile={openFile}/>
@@ -240,7 +252,8 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
     }catch(e){if(alive.current)setSendError(String(e));}
     finally{pending.current=false;if(alive.current)setSending(false);}
   }
-  return <section className="project-chat" aria-label="Чат проекта">
+  const theme=useSyncExternalStore(subscribeAppearance,appearance);
+  return <Theme asChild appearance={theme} accentColor="blue" grayColor="slate" radius="medium" hasBackground={false}><section className="project-chat" aria-label="Чат проекта">
     <div className="chat-scroll" ref={scroll} onScroll={e=>{const el=e.currentTarget;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;}}>
       <div className="chat-column">
         {more && <button className="chat-older" disabled={older} onClick={()=>void loadOlder()}>Предыдущие сообщения</button>}
@@ -248,7 +261,7 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
         {!turns.length && <div className="chat-empty"><span className="empty-glyph"><MessageSquare size={22}/></span>
           <h2>{ready?"Что сделаем в проекте?":readError?"Чат недоступен":"Загружаем переписку…"}</h2>
           {ready && <><p>Напишите задачу своими словами или начните с шаблона.</p>
-            {!draft.text && <div className="chat-starters">{commands.map(c=><button key={c.id} onClick={()=>insertCommand(c)}>{c.label}</button>)}</div>}</>}</div>}
+            {!draft.text && <div className="chat-starters">{commands.map(c=><Button size="2" variant="surface" color="gray" key={c.id} onClick={()=>insertCommand(c)}>{c.label}</Button>)}</div>}</>}</div>}
       </div>
     </div>
     <form className="chat-composer" onSubmit={e=>{e.preventDefault();if(menu)insertCommand(choices[commandIndex]||choices[0]);else void submit();}}>
@@ -267,11 +280,11 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
         {choices.map((c,i)=><button type="button" key={c.id} data-selected={i===commandIndex} onClick={()=>insertCommand(c)}><code>{c.id}</code>{c.label}</button>)}
       </div>}
       <AgentSettings client={client} value={prefs} catalog={catalog} change={next=>void savePrefs(next)} disabled={saving || sending || !!running}/>
-      <div className="composer-bar"><button type="button" className="command-toggle" aria-expanded={menu} title="Вставить шаблон задачи" disabled={sending} onClick={()=>{setShowCommands(!menu);setCommandIndex(0);editor.current?.focus();}}>/ Команды</button>{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLElement>(".task-request");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
+      <div className="composer-bar"><Button type="button" size="1" variant="soft" className="command-toggle" aria-expanded={menu} title="Вставить шаблон задачи" disabled={sending} onClick={()=>{setShowCommands(!menu);setCommandIndex(0);editor.current?.focus();}}>/ Команды</Button>{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLElement>(".task-request");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
         <span>{inTerminal?"Завершите связанный терминал, чтобы писать в чате":running?"Агент работает · можно писать черновик":name}</span>}
         <small title="Enter отправляет сообщение, Shift+Enter добавляет строку">Shift+Enter · новая строка</small>
-        <button className="chat-send" aria-label={menu?"Вставить шаблон":"Отправить задачу"} title={menu?"Вставить шаблон · Enter":"Отправить задачу · Enter"} disabled={sending || (!menu && (!ready || saving || inTerminal || running || !draft.text.trim()))}><ArrowUp size={18}/></button>
+        <IconButton type="submit" size="2" className="chat-send" aria-label={menu?"Вставить шаблон":"Отправить задачу"} title={menu?"Вставить шаблон · Enter":"Отправить задачу · Enter"} disabled={sending || (!menu && (!ready || saving || inTerminal || running || !draft.text.trim()))}><ArrowUp size={18}/></IconButton>
       </div>
     </form>
-  </section>;
+  </section></Theme>;
 }
