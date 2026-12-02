@@ -186,11 +186,11 @@ const backgroundThreads = computed(() =>
 const accountLabel = computed(
   () =>
     ({
-      chatgpt: "VPS · ChatGPT",
-      api_key: "VPS · API-ключ",
-      signed_in: "VPS · вход выполнен",
-      checking: "VPS · проверяем вход…",
-    })[account.value] || "VPS · статус входа неизвестен",
+      chatgpt: "Проект · ChatGPT",
+      api_key: "Проект · API-ключ",
+      signed_in: "Проект · вход выполнен",
+      checking: "Проект · проверяем вход…",
+    })[account.value] || "Проект · статус входа неизвестен",
 );
 </script>
 <template>
@@ -251,12 +251,12 @@ const accountLabel = computed(
       </button>
       <template v-if="client === 'codex'"
         ><button v-if="account === 'signed_out'" @click="terminal()">
-          Войти в Codex на VPS</button
+          Войти в Codex для проекта</button
         ><small v-else class="thread-notice" role="status">{{
           accountLabel
         }}</small></template
       >
-      <button v-else @click="terminal()">Аккаунт на VPS</button>
+      <button v-else @click="terminal()">Аккаунт проекта</button>
       <button
         v-if="current?.linked && !current.running"
         class="thread-cli"

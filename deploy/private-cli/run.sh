@@ -36,8 +36,6 @@ ASTRALOPS_HELPER=$(command -v "${ASTRALOPS_HELPER:-astralopsd}")
 umask 077
 profile="${XDG_DATA_HOME:-$HOME/.local/share}/astralops-cli/$client/$ASTRALOPS_WORKSPACE_ID"
 mkdir -p "$profile"
-account_root=$(dirname "$(dirname "$profile")")
-python3 "$install_dir/accounts.py" "$account_root" "$client"
 bridge=$(mktemp -d)
 cat > "$bridge/mcp.json" <<'JSON'
 {"mcpServers":{"astralops_remote":{"command":"socat","args":["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]}}}
@@ -54,7 +52,6 @@ cleanup() {
   wait "$broker" 2>/dev/null || true
   rm -f "$bridge/mcp.sock" "$bridge/mcp.json"
   rmdir "$bridge"
-  python3 "$install_dir/accounts.py" "$account_root" "$client"
 }
 trap cleanup EXIT
 for ((i=0; i<100; i++)); do

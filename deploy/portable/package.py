@@ -24,7 +24,7 @@ def bundle(stage):
         add("AstralOps-Folder.exe",(stage/"payload/AstralOps-Folder.exe").read_bytes())
         scripts = {
             "deploy/vps": "install.sh register-project.py stop-clients.sh offline.yaml astralops-host.service",
-            "deploy/private-cli": "run.sh accounts.py",
+            "deploy/private-cli": "run.sh",
             "deploy/ssh-workspace": "compose.yaml",
             "deploy/portable":"bootstrap.sh",
         }

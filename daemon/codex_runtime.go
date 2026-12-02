@@ -246,13 +246,13 @@ func (a *app) prepareCodexRemoteHome(_ context.Context, ws Workspace) (string, e
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
 	}
-	if err := copyCodexAuthIntoRemoteHome(home); err != nil {
+	if err := copyCodexModelCacheIntoRemoteHome(home); err != nil {
 		return "", err
 	}
 	return home, nil
 }
 
-func copyCodexAuthIntoRemoteHome(remoteHome string) error {
+func copyCodexModelCacheIntoRemoteHome(remoteHome string) error {
 	sourceHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if sourceHome == "" {
 		userHome, err := os.UserHomeDir()
@@ -264,12 +264,7 @@ func copyCodexAuthIntoRemoteHome(remoteHome string) error {
 	if err := os.MkdirAll(remoteHome, 0o700); err != nil {
 		return err
 	}
-	for _, name := range []string{"auth.json", "models_cache.json"} {
-		if err := copyOptionalCodexRuntimeFile(sourceHome, remoteHome, name); err != nil {
-			return err
-		}
-	}
-	return nil
+	return copyOptionalCodexRuntimeFile(sourceHome, remoteHome, "models_cache.json")
 }
 
 func copyOptionalCodexRuntimeFile(sourceHome, remoteHome, name string) error {

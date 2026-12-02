@@ -6842,12 +6842,8 @@ func TestCodexSSHRuntimePreparesRemoteBundledSkills(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "skills", "remote-only", "SKILL.md")); !os.IsNotExist(err) {
 		t.Fatalf("local runtime home mirrored remote .codex skill, stat err = %v", err)
 	}
-	auth, err := os.ReadFile(filepath.Join(home, "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(auth) != `{"token":"fake"}` {
-		t.Fatalf("remote codex auth = %q", auth)
+	if _, err := os.Stat(filepath.Join(home, "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("remote home must not inherit login credentials: %v", err)
 	}
 	modelsCache, err := os.ReadFile(filepath.Join(home, "models_cache.json"))
 	if err != nil {
