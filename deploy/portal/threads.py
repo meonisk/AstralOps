@@ -20,6 +20,12 @@ def schema(cx):
         native TEXT, last_used TEXT NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
         terminal TEXT, launching REAL, UNIQUE(workspace,client,native))""")
     cx.execute("CREATE INDEX IF NOT EXISTS threads_scope ON threads(workspace,client,last_used)")
+    if "live_run" not in {r[1] for r in cx.execute("PRAGMA table_info(threads)")}:
+        cx.execute("ALTER TABLE threads ADD COLUMN live_run TEXT")
+    cx.execute("""CREATE TABLE IF NOT EXISTS turn_replies(run TEXT NOT NULL,ticket TEXT NOT NULL,
+               stamp TEXT NOT NULL,channel TEXT NOT NULL,skipped INTEGER NOT NULL,PRIMARY KEY(run,ticket))""")
+    if "title" not in {r[1] for r in cx.execute("PRAGMA table_info(turn_replies)")}:
+        cx.execute("ALTER TABLE turn_replies ADD COLUMN title TEXT")
     if "thread" not in {r[1] for r in cx.execute("PRAGMA table_info(turns)")}:
         cx.execute("ALTER TABLE turns ADD COLUMN thread TEXT")
         cx.execute("ALTER TABLE turns ADD COLUMN native_key TEXT")
@@ -55,7 +61,7 @@ def add(ws,client,key,title=""):
 
 def public(ws,client):
     with closing(chat.db()) as cx:
-        rows=cx.execute("""SELECT id,title,native IS NOT NULL AS linked,last_used,terminal,
+        rows=cx.execute("""SELECT id,title,native IS NOT NULL AS linked,last_used,terminal,live_run IS NOT NULL AS live,
             EXISTS(SELECT 1 FROM turns WHERE thread=threads.id AND status='running') AS running
             FROM threads WHERE workspace=? AND client=? ORDER BY last_used DESC,id""",(ws,client))
         return [dict(row) for row in rows]
@@ -115,23 +121,28 @@ def reconcile(ws,tabs):
             term=tabs.get(row["terminal"]) or {}
             if (row["terminal"] and not (term.get("workspace_id")==ws and term.get("shell")==row["client"] and term.get("status")=="open")
                 or row["launching"] and time.time()-row["launching"]>180):
-                cx.execute("UPDATE threads SET terminal=NULL,launching=NULL WHERE id=?",(row["id"],))
+                cx.execute("UPDATE threads SET terminal=NULL,launching=NULL,live_run=NULL WHERE id=?",(row["id"],))
 
 
-def claim_terminal(ws,client,ident):
+def claim_terminal(ws,client,ident,turn=None):
     with closing(chat.db()) as cx,cx:
         cx.execute("BEGIN IMMEDIATE")
         row=owned(cx,ws,client,ident)
-        if row["terminal"]:return row["terminal"]
-        if not row["native"]:raise ValueError("Сессия CLI появится после первого ответа агента")
-        if row["launching"] or cx.execute("SELECT 1 FROM turns WHERE thread=? AND status='running'",(ident,)).fetchone():
-            raise chat.Busy("Дождитесь завершения текущего действия в чате")
-        cx.execute("UPDATE threads SET launching=? WHERE id=?",(time.time(),ident))
+        active=cx.execute("SELECT id,run FROM turns WHERE thread=? AND status='running'",(ident,)).fetchone()
+        if turn is not None and (not active or active["id"]!=turn):
+            raise chat.Busy("Эта задача уже завершилась. Её результат доступен в чате.")
+        if turn is None and active:
+            raise chat.Busy("Для выполняющейся задачи откройте «Терминал задачи».")
+        target=active["run"] if turn is not None else None
+        if row["terminal"] and row["live_run"]==target:return row["terminal"]
+        if not target and not row["native"]:raise ValueError("Сохранённая сессия CLI ещё не создана.")
+        if row["launching"]:raise chat.Busy("Терминал уже открывается.")
+        cx.execute("UPDATE threads SET launching=?,terminal=NULL,live_run=? WHERE id=?",(time.time(),target,ident))
 
 
 def bind_terminal(ident,term):
     with closing(chat.db()) as cx,cx:
-        cx.execute("UPDATE threads SET launching=NULL,terminal=? WHERE id=?",(term,ident))
+        cx.execute("UPDATE threads SET launching=NULL,terminal=?,live_run=CASE WHEN ? IS NULL THEN NULL ELSE live_run END WHERE id=?",(term,term,ident))
 
 
 def terminal_target(ws,client,term):
@@ -141,8 +152,9 @@ def terminal_target(ws,client,term):
     with closing(chat.db()) as cx:
         if not cx.execute("SELECT 1 FROM sqlite_master WHERE name='threads'").fetchone():return ""
         for _ in range(150):
-            row=cx.execute("SELECT native FROM threads WHERE workspace=? AND client=? AND terminal=?",(ws,client,term)).fetchone()
+            row=cx.execute("SELECT native,live_run FROM threads WHERE workspace=? AND client=? AND terminal=?",(ws,client,term)).fetchone()
             if row:
+                if row["live_run"] and re.fullmatch(r"[a-f0-9]{32}",row["live_run"]):return "live:"+row["live_run"]
                 if not UUID.fullmatch(row[0]):raise ValueError("Invalid native session")
                 return row[0]
             if not cx.execute("SELECT 1 FROM threads WHERE workspace=? AND client=? AND launching>?",(ws,client,time.time()-180)).fetchone():return ""

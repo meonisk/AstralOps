@@ -15,4 +15,4 @@ gateway=$(awk '$1 == "image:" {print $2}' deploy/ssh-workspace/compose.yaml)
 docker pull --platform linux/amd64 "$gateway"
 docker tag "$gateway" astralops-ssh-gateway:offline
 docker save -o "$out/images.tar" astralops-private-cli:latest astralops-ssh-workspace:offline astralops-ssh-gateway:offline
-cp deploy/vps/{install.sh,open-ui.py,register-project.py,stop-clients.sh,offline.yaml,astralops-host.service} deploy/private-cli/run.sh deploy/ssh-workspace/compose.yaml "$out/"
+cp deploy/vps/{install.sh,open-ui.py,register-project.py,stop-clients.sh,offline.yaml,astralops-host.service} deploy/private-cli/{run.sh,accounts.py} deploy/ssh-workspace/compose.yaml "$out/"

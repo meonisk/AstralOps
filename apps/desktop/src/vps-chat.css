@@ -13,6 +13,11 @@
 .composer-bar>span,.thread-notice { color:var(--muted); font-size:12px; }
 .thread-notice,.conversation-desk>p { padding:5px 22px; }
 .chat-interaction { margin:10px 0; border-left:3px solid var(--accent); background:var(--rail); padding:12px; }
+.task-request { margin:12px 0; }
+.task-request .chat-interaction>span { display:block; margin-top:5px; color:var(--muted); }
+.vps-console .task-terminal-action { display:inline-flex; align-items:center; gap:7px; color:var(--ink); }
+.chat-answer>.thread-notice { display:block; padding:6px 0; }
+.conversation-bar>.thread-notice { padding:0 6px; white-space:nowrap; }
 .chat-interaction fieldset { border:0; margin:8px 0; padding:0; }
 .chat-interaction legend { font-weight:600; }
 .vps-console .chat-interaction label { display:flex; align-items:flex-start; gap:7px; margin:6px 0; color:var(--ink); }

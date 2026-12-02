@@ -13,8 +13,9 @@ function protocolFixture() {
     if(agent==="claude"){
       if(v.type==="user"){
         output({type:"system",subtype:"init",session_id:session});
-        output({type:"control_request",request_id:"ask",request:{subtype:"can_use_tool",tool_name:"AskUserQuestion",input:{questions:[{question:"Pick",options:[{label:"Blue"}]}]}}});
-      }else if(v.response?.response?.updatedInput?.answers?.Pick==="Blue"){
+        if(process.env.QA_FORM)output({type:"control_request",request_id:"ask",request:{subtype:"elicitation",message:"Pick",mode:"form",requested_schema:{type:"object"}}});
+        else output({type:"control_request",request_id:"ask",request:{subtype:"can_use_tool",tool_name:"AskUserQuestion",input:{questions:[{question:"Pick",options:[{label:"Blue"}]}]}}});
+      }else if(v.response?.response?.updatedInput?.answers?.Pick==="Blue" || v.response?.response?.action==="accept" && v.response.response.content.color==="Blue"){
         output({type:"result",session_id:session,result:"continued"});process.exit(0);
       }else process.exit(2);
       return;
@@ -26,7 +27,8 @@ function protocolFixture() {
     if(v.method==="session/load")reply({});
     if(v.method==="turn/start"){
       reply({turn:{id:"t"}});
-      output({method:"item/tool/requestUserInput",id:201,params:{questions:[{id:"color",question:"Pick",options:[{label:"Blue"}]}]}});
+      if(process.env.QA_FORM)output({method:"mcpServer/elicitation/request",id:201,params:{serverName:"tool",message:"Pick",mode:"form",requestedSchema:{type:"object"}}});
+      else output({method:"item/tool/requestUserInput",id:201,params:{questions:[{id:"color",question:"Pick",options:[{label:"Blue"}]}]}});
     }
     if(v.method==="session/prompt"){
       promptId=v.id;
@@ -36,25 +38,25 @@ function protocolFixture() {
       if(agent==="agy" && v.result.outcome.optionId==="Blue"){
         output({method:"session/update",params:{update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"continued"}}}});
         output({id:promptId,result:{stopReason:"end_turn"}});
-      }else if(agent==="codex" && v.result.answers.color.answers[0]==="Blue"){
+      }else if(agent==="codex" && (v.result.answers?.color.answers[0]==="Blue" || v.result.action==="accept" && v.result.content?.color==="Blue")){
         output({method:"item/completed",params:{item:{type:"agentMessage",text:"continued"}}});
         output({method:"turn/completed",params:{turn:{status:"completed"}}});
       }else process.exit(2);
     }
   });
 }
-for(const client of ["codex","claude","agy"])test(client+" answers in the waiting CLI process", {timeout:8000},async t=>{
+for(const [client,form] of [["codex",false],["claude",false],["agy",false],["codex",true],["claude",true]])test(client+(form?" terminal form":" chat choice")+" in the waiting CLI process", {timeout:8000},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"astral-native-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   fs.writeFileSync(path.join(dir,client),"#!/usr/bin/env node\n("+protocolFixture.toString()+")()",{mode:0o755});
   const p=spawn(process.execPath,[path.join(__dirname,"native.cjs"),client,"turn",session],{
-    env:{...process.env,PATH:dir+":"+process.env.PATH,QA_SESSION:session},stdio:["pipe","pipe","inherit"]});
+    env:{...process.env,PATH:dir+":"+process.env.PATH,QA_SESSION:session,QA_FORM:form?"1":""},stdio:["pipe","pipe","inherit"]});
   t.after(()=>p.kill());
   p.stdin.write(JSON.stringify({prompt:"hello"})+"\n");
   let asked=false,done;
   for await(const line of readline.createInterface({input:p.stdout})){
     const msg=JSON.parse(line);
-    if(msg.ask){asked=true;p.stdin.write(JSON.stringify({ticket:msg.ask.ticket,skip:false,answers:{[msg.ask.questions[0].id]:["Blue"]}})+"\n");}
+    if(msg.ask){asked=true;p.stdin.write(JSON.stringify({ticket:msg.ask.ticket,skip:false,...(form?{answers:{},content:{color:"Blue"}}:{answers:{[msg.ask.questions[0].id]:["Blue"]}})})+"\n");}
     if(msg.answer)done=msg;
   }
   assert(asked);assert.equal(done?.answer,"continued");assert.equal(done.binding,session);

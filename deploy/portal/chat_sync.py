@@ -14,6 +14,7 @@ import threads
 slots=asyncio.Semaphore(3)
 cache=OrderedDict()
 locks={}
+account_status={}
 
 
 async def fetch(ws,client,ident=""):
@@ -31,6 +32,7 @@ async def fetch(ws,client,ident=""):
                 stdin=asyncio.subprocess.DEVNULL,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
             try:
                 (out,cut),rc=await asyncio.wait_for(asyncio.gather(chat.read_output(proc.stdout,16*1024*1024),proc.wait()),30)
+                if client=="codex" and not ident:account_status.pop(ws,None)
                 if cut:return "Переписка CLI слишком большая для синхронизации за один запрос."
                 data=json.loads(out)
                 if rc:
@@ -39,6 +41,9 @@ async def fetch(ws,client,ident=""):
                 if ident:
                     await asyncio.to_thread(threads.import_turns,ws,client,ident,target["native"],data["turns"])
                 else:
+                    if client=="codex":
+                        value=data.get("accountStatus","unknown")
+                        account_status[ws]=value if value in ("chatgpt","api_key","signed_in","signed_out") else "unknown"
                     await asyncio.to_thread(threads.discover,ws,client,data["threads"])
                 return "Показаны первые 500 сессий CLI." if data.get("limited") else ""
             except (ValueError,KeyError,asyncio.TimeoutError):

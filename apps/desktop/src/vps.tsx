@@ -283,8 +283,9 @@ function Console() {
       tab.status === "open" &&
       Object.hasOwn(clients, tab.shell || ""),
   );
-  const tab =
-    tabs.find((item) => item.terminal_id === selectedTab) || tabs.at(-1);
+  const [returnTarget,setReturnTarget]=useState<{project:string;term:string;client:PrivateCLI;thread:string}>();
+  const fromTask=returnTarget?.project===project?.id && returnTarget?.term===selectedTab ? returnTarget : undefined;
+  const tab = tabs.find(item=>item.terminal_id===selectedTab) || (fromTask ? undefined : tabs.at(-1));
   useEffect(() => {
     if (!project || !hosted) return;
     const value: View = {
@@ -302,22 +303,33 @@ function Console() {
     }
   }, [project?.id, file, fileTab, pane, tab?.terminal_id, client]);
   const [operation, setOperation] = useState("");
-  async function launch(resume = false, thread?:string) {
+  const terminalInfo=tab as (typeof tab & {chat_thread?:string;terminal_role?:string})|undefined;
+  function returnToChat(){
+    if(!project)return;
+    const target=fromTask || (terminalInfo?.chat_thread ? {client:terminalInfo.shell as PrivateCLI,thread:terminalInfo.chat_thread}:undefined);
+    if(target){
+      try{localStorage.setItem("astralops.conversation."+project.id+"."+target.client,target.thread);}catch{}
+      setClient(target.client);
+    }
+    setPane("chat");
+  }
+  async function launch(resume = false, thread?:string, turn?:number) {
     if (!project || busy) return;
     setBusy(true);
     setError("");
     try {
-      setOperation("Подключаем проект и готовим сеанс " + clients[client] + "…");
+      setOperation(turn?"Подключаемся к выполняющейся задаче…":"Подключаем проект и готовим сеанс " + clients[client] + "…");
       if (!resume) {
         await api.connectWorkspace(project.id);
         setOperation("Проект подключён. Запускаем " + clients[client] + "…");
       }
       const result = resume
         ? await request<{ terminal_id: string }>(
-            thread ? "/manage/"+project.id+"/chat/"+client+"/"+thread+"/terminal" : "/manage/" + project.id + "/resume/" + client,
-            "POST",
+            thread ? "/manage/"+project.id+"/chat/"+client+"/"+thread+(turn?"/live-terminal":"/terminal") : "/manage/" + project.id + "/resume/" + client,
+            "POST",turn?{turn:String(turn)}:undefined,
           )
         : await api.terminal.createWorkspaceTerminal(project.id, client);
+      if(thread)setReturnTarget({project:project.id,term:result.terminal_id,thread,client});
       setSelectedTab(result.terminal_id);
       setPane("terminal");
       setState(await api.workbench());
@@ -366,7 +378,7 @@ function Console() {
             <dt><FileCode2 size={16}/>Файлы проекта</dt><dd>Название папки раскрывает ветку, стрелка справа открывает папку отдельно. Щелчок по файлу с меткой открывает разницу. «Содержимое» показывает текущий текст.</dd>
             <dt><MessageSquare size={16}/>Чаты</dt><dd>Выберите агента и переписку над сообщениями. «Новый чат» начинает отдельный разговор. На вопрос или запрос разрешения ответьте в карточке агента. «Этот чат в CLI» открывает сохранённый разговор в терминале.</dd>
             <dt><History size={16}/>Изменения файлов</dt><dd>Открывает журнал всего проекта. Чтобы оставить в дереве только пути с правками, выберите «Изменённые» над деревом.</dd>
-            <dt><TerminalSquare size={16}/>Терминалы</dt><dd>Выберите агента и нажмите «Новый приватный сеанс». Кнопки с именами агентов переключают открытые сеансы. «Завершить сеанс» останавливает выбранный.</dd>
+            <dt><TerminalSquare size={16}/>Терминалы</dt><dd>Кнопка «Ответить в терминале задачи» открывает ожидающий запрос агента. После ответа нажмите «Вернуться в чат». Для самостоятельной работы с CLI выберите «Новый приватный сеанс».</dd>
             <dt><Box size={16}/>Файлы и окружение</dt><dd>Здесь доступны действия для ресурса проекта. У контейнера на VPS можно управлять запуском и загружать файлы, у общей папки — открыть управление на предоставляющем ПК.</dd>
           </dl>
         </div>
@@ -502,7 +514,7 @@ function Console() {
                     )}
                   </nav>
                   {pane==="chat" && hosted && <Conversations key={project.id+":"+client} id={project.id} client={client} selectClient={chooseClient}
-                    changed={onTaskFiles} terminal={thread=>launch(true,thread)}/>}
+                    changed={onTaskFiles} terminal={(thread,turn)=>launch(true,thread,turn)}/>}
                   {pane === "history" && <ProjectHistory key={project.id} id={project.id} />}
                   {pane === "settings" && (
                     <ProjectTools
@@ -523,6 +535,7 @@ function Console() {
                   )}
                   {pane === "terminal" && (
                     <div className="console-controls">
+                      {hosted && <button onClick={returnToChat}><MessageSquare size={15}/> Вернуться в чат</button>}
                       <label>
                         Агент
                         <select
@@ -572,7 +585,7 @@ function Console() {
                         disabled={busy}
                         onClick={() => void stop()}
                       >
-                        <Square size={12}/> Завершить сеанс
+                        <Square size={12}/> {terminalInfo?.terminal_role==="task"?"Отсоединить терминал задачи":"Завершить сеанс"}
                       </button>
                     )}
                   </div>
@@ -589,8 +602,7 @@ function Console() {
                       /></Suspense>
                     ) : (
                       <p>
-                        У этого проекта пока нет открытого терминала. Выберите
-                        агента выше и нажмите «Новый приватный сеанс».
+                        {fromTask?"Терминал этой переписки закрыт. Нажмите «Вернуться в чат», чтобы посмотреть результат.":"У этого проекта пока нет открытого терминала. Выберите агента выше и нажмите «Новый приватный сеанс»."}
                       </p>
                     )}
                   </div>

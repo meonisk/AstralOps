@@ -34,7 +34,7 @@ install_packages() {
     done
 }
 install_packages update -qq
-install_packages install -y python3-aiohttp python3-bcrypt qrencode openssh-server ca-certificates
+install_packages install -y python3-aiohttp python3-jsonschema python3-bcrypt qrencode openssh-server ca-certificates
 if ! docker compose version >/dev/null 2>&1; then install_packages install -y docker.io docker-compose-v2; fi
 systemctl enable --now docker
 stage=agents
@@ -55,7 +55,7 @@ id astralops-link >/dev/null 2>&1 || useradd --system --no-create-home --shell /
 usermod -aG docker astralops
 install -m 644 AstralOps-Folder.exe "$base/"
 install -m 755 caddy /usr/local/bin/caddy
-install -m 644 portal/{portal.py,projects.py,chat.py,threads.py,chat_sync.py,native.cjs,changes.py,observe.py,baseline.py,baseline.pl,project_links.py,devices.py,signin.py,appearance.css,appearance.js,sshd-link.conf,Caddyfile,limits.yaml,browse.pl} github_hosts "$base/"
+install -m 644 portal/{portal.py,projects.py,chat.py,threads.py,task_terminal.py,chat_sync.py,native.cjs,changes.py,observe.py,baseline.py,baseline.pl,project_links.py,devices.py,signin.py,appearance.css,appearance.js,sshd-link.conf,Caddyfile,limits.yaml,browse.pl} github_hosts "$base/"
 install -m 644 portal/*.service /etc/systemd/system/
 install -d -m 700 -o astralops -g astralops "$state/.ssh/projects"
 grep -Fxq 'Include ~/.ssh/projects/*.conf' "$state/.ssh/config" || sed -i '1iInclude ~/.ssh/projects/*.conf' "$state/.ssh/config"

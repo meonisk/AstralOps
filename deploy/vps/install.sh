@@ -13,6 +13,7 @@ install -d -m 700 -o astralops -g astralops "$state" "$state/.ssh"
 install -m 755 astralopsd "$base/astralopsd.new"
 mv "$base/astralopsd.new" "$base/astralopsd"
 install -m 755 proxy-agent "$base/proxy-agent"
+install -m 644 accounts.py "$base/"
 install -m 755 run.sh stop-clients.sh "$base/"
 # Only the static UI is public. The portable installer runs with umask 077.
 install -d -m 755 "$base/web" "$base/web/assets"

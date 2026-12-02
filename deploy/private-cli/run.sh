@@ -12,6 +12,9 @@ install_dir="$(dirname "$(realpath "$0")")"
 if [[ ${ASTRALOPS_CONTAINER_NAME:-} =~ ^astralops-(term_[0-9a-f]+)$ && -f $install_dir/threads.py ]]; then
   terminal_id=${BASH_REMATCH[1]}
   target=$(python3 "$install_dir/threads.py" "$ASTRALOPS_WORKSPACE_ID" "$client" "$terminal_id")
+  if [[ $target =~ ^live:([0-9a-f]{32})$ ]]; then
+    exec python3 "$install_dir/task_terminal.py" "$terminal_id" "${BASH_REMATCH[1]}"
+  fi
   if [[ -n $target ]]; then
     case "$client" in
       codex) set -- resume "$target" ;;
@@ -31,9 +34,11 @@ esac
 export ASTRALOPS_HELPER
 ASTRALOPS_HELPER=$(command -v "${ASTRALOPS_HELPER:-astralopsd}")
 umask 077
-bridge=$(mktemp -d)
 profile="${XDG_DATA_HOME:-$HOME/.local/share}/astralops-cli/$client/$ASTRALOPS_WORKSPACE_ID"
 mkdir -p "$profile"
+account_root=$(dirname "$(dirname "$profile")")
+python3 "$install_dir/accounts.py" "$account_root" "$client"
+bridge=$(mktemp -d)
 cat > "$bridge/mcp.json" <<'JSON'
 {"mcpServers":{"astralops_remote":{"command":"socat","args":["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]}}}
 JSON
@@ -49,6 +54,7 @@ cleanup() {
   wait "$broker" 2>/dev/null || true
   rm -f "$bridge/mcp.sock" "$bridge/mcp.json"
   rmdir "$bridge"
+  python3 "$install_dir/accounts.py" "$account_root" "$client"
 }
 trap cleanup EXIT
 for ((i=0; i<100; i++)); do

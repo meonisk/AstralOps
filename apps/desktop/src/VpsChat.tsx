@@ -7,9 +7,9 @@ import { FilePatch } from "./VpsHistory";
 export const clientNames: Record<PrivateCLI,string> = { codex:"Codex", claude:"Claude Code", agy:"Antigravity" };
 export type ChangedFile = { path:string; revision:number };
 type Question={id:string;title:string;options:{label:string;value:string;description:string}[];multi:boolean;free:boolean;secret:boolean};
-type Interaction={ticket:string;title:string;questions:Question[];detail:string};
+type Interaction={terminalOnly?:boolean;ticket:string;title:string;questions:Question[];detail:string};
 type Turn = { id:number; stamp:string; prompt:string; answer:string; status:"running"|"done"|"failed";interaction?:Interaction;
-  code:string; files:ChangedFile[]; more_files:boolean };
+  replies?:{title?:string;stamp:string;channel:"terminal"|"chat";skipped:boolean}[]; code:string; files:ChangedFile[]; more_files:boolean };
 type Page = { items:Turn[]; more:boolean };
 type Draft = {text:string; key:string};
 const emptyDraft = ():Draft => ({text:"", key:crypto.randomUUID()});
@@ -61,7 +61,7 @@ function InteractionForm({card,base}:{card:Interaction;base:string}){
       <button type="button" disabled={sent} onClick={()=>void reply(true)}>Пропустить</button></div>{error && <p role="alert">{error}</p>}
   </form>;
 }
-const Exchange = memo(function Exchange({turn,id,name,terminal,base}:{turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
+const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base}:{openTask:(turn:number)=>void;turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
   const [all,setAll]=useState(false);
   const time=new Date(turn.stamp);
   return <article className="chat-exchange">
@@ -69,11 +69,12 @@ const Exchange = memo(function Exchange({turn,id,name,terminal,base}:{turn:Turn;
       <p>{turn.prompt}</p></div>
     <div className="chat-answer" data-state={turn.status}><div className="chat-byline"><span className="agent-glyph"><MessageSquare size={13}/></span>{name}
       {turn.status==="done" && <Check size={13} aria-label="Задача завершена"/>}</div>
-      {turn.status==="running" ? turn.interaction?<InteractionForm key={turn.interaction.ticket} base={base} card={turn.interaction}/>:<div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
+      {turn.status==="running" ? turn.interaction?<div className="task-request">{turn.interaction.terminalOnly?<div className="chat-interaction"><strong>{turn.interaction.title}</strong><span>Агент ждёт ответа в терминале этой задачи.</span></div>:<InteractionForm key={turn.interaction.ticket} base={base} card={turn.interaction}/>}<button className="task-terminal-action" onClick={()=>openTask(turn.id)}><TerminalSquare size={15}/> Ответить в терминале задачи</button></div>:<div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
         turn.status==="failed" ? <p role="alert">{turn.answer}</p> :
         <div className="chat-markdown"><Suspense fallback={<p>{turn.answer}</p>}>
           <Markdown skipHtml allowedElements={["p","strong","em","ul","ol","li","pre","code","blockquote","h1","h2","h3","h4","br","hr"]} unwrapDisallowed>{turn.answer}</Markdown>
         </Suspense></div>}
+      {turn.replies?.map((reply,index)=><small key={index} className="thread-notice">{reply.title && <strong>{reply.title} · </strong>}{reply.skipped?"Запрос пропущен":"Ответ передан"} {reply.channel==="terminal"?"в терминале задачи":"в чате"}</small>)}
       {turn.code==="login_required" && <button className="chat-login" onClick={terminal}><TerminalSquare size={14}/> Открыть терминал для входа</button>}
       {!!turn.files.length && <div className="chat-changes"><small>Правки в задаче · {turn.files.length}{turn.more_files?"+":""}</small>
         {(all ? turn.files : turn.files.slice(0,4)).map(f=><RecordedPatch key={f.revision} id={id} file={f}/>)}
@@ -83,8 +84,8 @@ const Exchange = memo(function Exchange({turn,id,name,terminal,base}:{turn:Turn;
   </article>;
 });
 
-export function ProjectChat({id,client,thread,revision,inTerminal,terminal,changed}:{
-  id:string;client:PrivateCLI;thread:string;revision:number;inTerminal:boolean;terminal:()=>void;
+export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openTask,changed}:{
+  id:string;client:PrivateCLI;thread:string;revision:number;inTerminal:boolean;terminal:()=>void;openTask:(turn:number)=>void;
   changed:(files:ChangedFile[])=>void;
 }) {
   const base=`/manage/${id}/chat/${client}/${thread}`;
@@ -175,7 +176,7 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,chang
     <div className="chat-scroll" ref={scroll} onScroll={e=>{const el=e.currentTarget;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;}}>
       <div className="chat-column">
         {more && <button className="chat-older" disabled={older} onClick={()=>void loadOlder()}>Предыдущие сообщения</button>}
-        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} terminal={terminal} base={base}/>)}
+        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} terminal={terminal} openTask={openTask} base={base}/>)}
         {!turns.length && <div className="chat-empty"><span className="empty-glyph"><MessageSquare size={22}/></span>
           <h2>{ready?"Что сделаем в проекте?":readError?"Чат недоступен":"Загружаем переписку…"}</h2>
           {ready && <p>Поставьте задачу агенту. Его правки появятся в дереве файлов.</p>}</div>}

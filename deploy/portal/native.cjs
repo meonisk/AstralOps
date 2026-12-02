@@ -28,9 +28,15 @@ function listen(){
     input.on("close",()=>{if(first)reject(Error("Missing task"));for(const cb of responses.values())cb({skip:true});responses.clear();});
   });
 }
-function ask(title,questions,detail=""){
+function ask(title,questions,detail="",form){
   const ticket=randomUUID();
-  return new Promise(resolve=>{responses.set(ticket,resolve);result({ask:{ticket,title,questions,detail}});});
+  return new Promise(resolve=>{responses.set(ticket,resolve);result({ask:{ticket,title,questions,detail,form}});});
+}
+async function elicitation(title,source,mode,schema,url){
+  const form=mode==="url"?{mode,url}:{mode:"form",schema};
+  if(form.mode==="form" && (schema==null || typeof schema!=="object"))throw Error("Invalid elicitation schema");
+  const a=await ask(title||"Запрос инструмента",[],source||"",form);
+  return a.skip?{action:"decline"}:mode==="url"?{action:"accept"}:{action:"accept",content:a.content};
 }
 function question(id,title,options=[],multi=false,free=false,secret=false){
   return {id,title,options,multi,free:free || !options.length,secret};
@@ -42,7 +48,8 @@ function askFields(list){
 async function serverReply(msg){
   const v=msg.params;
   if(msg.method==="session/request_permission"){
-    const options=v.options.filter(o=>["allow_once","reject_once"].includes(o.kind)).map(o=>choice(o.optionId,o.name));
+    const once=v.options.filter(o=>["allow_once","reject_once"].includes(o.kind));
+    const options=(once.length?once:v.options).map(o=>choice(o.optionId,o.name,["allow_always","reject_always"].includes(o.kind)?"Для последующих запросов":""));
     if(!options.length)return {outcome:{outcome:"cancelled"}};
     const a=await ask("Разрешение Antigravity",[question("decision",v.toolCall.title,options)],JSON.stringify(v.toolCall.rawInput||{},null,2));
     return {outcome:a.skip?{outcome:"cancelled"}:{outcome:"selected",optionId:a.answers.decision[0]}};
@@ -61,10 +68,7 @@ async function serverReply(msg){
     return {decision:yes?"accept":"decline"};
   }
   if(msg.method==="mcpServer/elicitation/request"){
-    const label=v.message || "Инструмент запрашивает дополнительные данные";
-    await ask("Запрос инструмента",[question("decision",label,[choice("decline","Отклонить запрос")])],
-      "Эта форма доступна в интерактивном CLI. После окончания задачи откройте «Этот чат в CLI», чтобы повторить действие.");
-    return {action:"decline",content:null};
+    return elicitation(v.message,v.serverName,v.mode,v.requestedSchema,v.url);
   }
   throw Error("Unsupported server request");
 }
@@ -136,13 +140,19 @@ async function codexSession(prompt) {
   },async(call,send)=>{
     await call("initialize",{clientInfo:{name:"astralops",version:"1"}});send({method:"initialized",params:{}});
     if(action==="list"){
+      let accountStatus="unknown";
+      try{
+        const state=await call("account/read",{refreshToken:false});
+        accountStatus=state.account ? (state.account.type==="chatgpt"?"chatgpt":state.account.type==="apiKey"?"api_key":"signed_in") :
+          state.requiresOpenaiAuth===true?"signed_out":"unknown";
+      }catch{ /* The catalogue is usable if the account endpoint is unavailable. */ }
       const threads=[];let cursor=null;
       do{
         const page=await call("thread/list",{cwd:"/work",limit:100,cursor});
         for(const t of page.data)if(t.cwd==="/work")threads.push(metadata(t.id,t.name || t.preview));
         cursor=page.nextCursor;
       }while(cursor && threads.length<500);
-      return {threads:threads.filter(Boolean),limited:!!cursor};
+      return {threads:threads.filter(Boolean),limited:!!cursor,accountStatus};
     }
     if(action==="turn"){
       const opts={cwd:"/work",developerInstructions:hint,sandbox:"read-only",approvalPolicy:"on-request"};
@@ -181,7 +191,9 @@ async function printed(prompt) {
     if(e.type==="control_request"){
       const r=e.request;
       let response={behavior:"deny",message:"Оператор отклонил запрос"};
-      if(r.subtype==="can_use_tool"){
+      if(r.subtype==="elicitation"){
+        response=await elicitation(r.message,r.mcp_server_name,r.mode,r.requested_schema,r.url);
+      }else if(r.subtype==="can_use_tool"){
         if(r.tool_name==="AskUserQuestion" && Array.isArray(r.input.questions)){
           const a=await ask("Вопрос Claude Code",askFields(r.input.questions));
           if(!a.skip)response={behavior:"allow",updatedInput:{...r.input,answers:Object.fromEntries(r.input.questions.map((q,i)=>[q.question,a.answers[String(i)].join(", ")]))}};

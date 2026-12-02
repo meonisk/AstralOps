@@ -24,7 +24,7 @@ def bundle(stage):
         add("AstralOps-Folder.exe",(stage/"payload/AstralOps-Folder.exe").read_bytes())
         scripts = {
             "deploy/vps": "install.sh register-project.py stop-clients.sh offline.yaml astralops-host.service",
-            "deploy/private-cli": "run.sh",
+            "deploy/private-cli": "run.sh accounts.py",
             "deploy/ssh-workspace": "compose.yaml",
             "deploy/portable":"bootstrap.sh",
         }
@@ -33,7 +33,7 @@ def bundle(stage):
         for directory,names in scripts.items():
             for name in names.split():source(directory,name)
         for directory,names in {
-            "portal":"Caddyfile portal.py devices.py signin.py projects.py chat.py threads.py chat_sync.py native.cjs changes.py observe.py baseline.py baseline.pl project_links.py browse.pl limits.yaml sshd-link.conf astralops-link.service astralops-portal.service astralops-web.service",
+            "portal":"Caddyfile portal.py devices.py signin.py projects.py chat.py threads.py task_terminal.py chat_sync.py native.cjs changes.py observe.py baseline.py baseline.pl project_links.py browse.pl limits.yaml sshd-link.conf astralops-link.service astralops-portal.service astralops-web.service",
             "private-cli":"Dockerfile",
             "ssh-workspace":"Dockerfile sshd_config",
         }.items():

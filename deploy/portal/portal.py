@@ -92,9 +92,10 @@ async def workbench(r):
              and t.get("shell") in ("codex", "claude", "agy")}
     if terms:
         with closing(chat.db()) as cx:
-            for record in cx.execute("SELECT workspace,terminal,title FROM threads WHERE terminal IS NOT NULL"):
+            for record in cx.execute("SELECT workspace,client,terminal,title,id,live_run FROM threads WHERE terminal IS NOT NULL"):
                 tab=terms.get(record["terminal"])
-                if tab and tab["workspace_id"]==record["workspace"]:tab["chat_title"]=record["title"]
+                if tab and tab["workspace_id"]==record["workspace"] and tab["shell"]==record["client"]:
+                    tab.update(chat_title=record["title"],chat_thread=record["id"],terminal_role="task" if record["live_run"] else "conversation")
     return web.json_response({"workspaces": workspaces, "terminal_tabs": terms})
 
 
@@ -238,7 +239,7 @@ async def chat_list(r):
         item["waiting"]=item["id"] in awaiting
         if ((state.get("terminal_tabs") or {}).get(item["terminal"]) or {}).get("status")!="open":
             item["terminal"]=None
-    return web.json_response({"items":items,"notice":notice})
+    return web.json_response({"items":items,"notice":notice,"account":chat_sync.account_status.get(wid,"unknown") if client=="codex" else None})
 
 
 async def chat_action(r):
@@ -264,9 +265,14 @@ async def chat_action(r):
         state=await snapshot()
         threads.reconcile(wid,state.get("terminal_tabs") or {})
         existing=threads.get(wid,client,ident)
-        if not existing["terminal"] and existing["native"]:
+        turn=None
+        if action=="live-terminal":
+            data=await fields(r,"turn")
+            if not re.fullmatch(r"[1-9][0-9]{0,17}",data["turn"]):raise ValueError("Некорректная задача")
+            turn=int(data["turn"])
+        if turn is None and not existing["terminal"] and existing["native"]:
             await asyncio.to_thread(projects.core,"/v1/workspaces/"+wid+"/connect",{},150)
-        try:term=threads.claim_terminal(wid,client,ident)
+        try:term=threads.claim_terminal(wid,client,ident,turn)
         except chat.Busy as exc:return web.json_response({"code":"chat_busy","message":str(exc)},status=409)
         if not term:
             try:
@@ -414,7 +420,7 @@ for method, path, handler in [
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat-list/{client:codex|claude|agy}/sync", chat_list),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}", conversation),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}", conversation),
-    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}/{action:sync|reply|terminal|rename}", chat_action),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}/{action:sync|reply|terminal|live-terminal|rename}", chat_action),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}", conversation),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes/{entry:[1-9][0-9]{0,17}}", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),

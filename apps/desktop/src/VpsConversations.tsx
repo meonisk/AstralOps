@@ -4,11 +4,11 @@ import type { PrivateCLI } from "@astralops/protocol";
 import { ProjectChat,clientNames,type ChangedFile } from "./VpsChat";
 import { request } from "./VpsProjects";
 
-type Thread={id:string;title:string;linked:boolean;last_used:string;terminal?:string;running:boolean;waiting?:boolean};
-type Catalog={items:Thread[];notice:string};
+type Thread={id:string;title:string;linked:boolean;last_used:string;terminal?:string;running:boolean;waiting?:boolean;live?:boolean};
+type Catalog={items:Thread[];notice:string;account?:string};
 
 export function Conversations({id,client,selectClient,terminal,changed}:{
-  id:string;client:PrivateCLI;selectClient:(c:PrivateCLI)=>void;terminal:(thread?:string)=>Promise<void>;
+  id:string;client:PrivateCLI;selectClient:(c:PrivateCLI)=>void;terminal:(thread?:string,turn?:number)=>Promise<void>;
   changed:(files:ChangedFile[])=>void;
 }){
   const base="/manage/"+id+"/chat-list/"+client, key="astralops.conversation."+id+"."+client;
@@ -17,6 +17,7 @@ export function Conversations({id,client,selectClient,terminal,changed}:{
   const [busy,setBusy]=useState(false),[syncing,setSyncing]=useState(false);
   const [renaming,setRenaming]=useState(false),[title,setTitle]=useState("");
   const [error,setError]=useState(""),[notice,setNotice]=useState("");
+  const [account,setAccount]=useState("checking");
   const [revision,setRevision]=useState(0);
   const current=items.find(t=>t.id===selected)||items[0];
   const active=useRef(true);
@@ -25,7 +26,7 @@ export function Conversations({id,client,selectClient,terminal,changed}:{
   const refresh=useCallback(async()=>{
     const n=++indexGen.current;
     const value=await request<Catalog>(base);
-    if(active.current && n===indexGen.current)setItems(value.items);
+    if(active.current && n===indexGen.current){setItems(value.items);setAccount(value.account || "unknown");}
   },[base]);
   useEffect(()=>{
     active.current=true;
@@ -84,8 +85,10 @@ export function Conversations({id,client,selectClient,terminal,changed}:{
       <button onClick={()=>void create()} disabled={busy}><Plus size={14}/> Новый чат</button>
       <button title="Переименовать чат" aria-label="Переименовать чат" disabled={!current || busy} onClick={()=>{setTitle(current!.title);setRenaming(true);}}><Pencil size={14}/></button>
       <button title="Синхронизировать с CLI" aria-label="Синхронизировать с CLI" disabled={syncing} onClick={()=>void sync(true)}><RefreshCw size={14} className={syncing?"sync-spinner":""}/></button>
-      {current?.linked && <button className="thread-cli" title="Открыть этот разговор в терминале" disabled={!!current.running || busy}
-        onClick={()=>void terminal(current.id)}><TerminalSquare size={14}/>{current.terminal?"К терминалу чата":"Этот чат в CLI"}</button>}
+      {client==="codex" && (account==="signed_out"?<button onClick={()=>void terminal()} title="Вход в Codex для проектов этого VPS">Войти в Codex на VPS</button>:<small className="thread-notice" role="status">{account==="chatgpt"?"VPS · ChatGPT":account==="api_key"?"VPS · API-ключ":account==="signed_in"?"VPS · вход выполнен":account==="checking" || syncing?"VPS · проверяем вход…":"VPS · статус входа неизвестен"}</small>)}
+      {client!=="codex" && <button title="Открыть профиль агента на этом VPS" onClick={()=>void terminal()}>Аккаунт на VPS</button>}
+      {current?.linked && !current.running && <button className="thread-cli" title="Открыть этот разговор в терминале" disabled={!!current.running || busy}
+        onClick={()=>void terminal(current.id)}><TerminalSquare size={14}/>{current.terminal?"К терминалу чата":"Продолжить в CLI"}</button>}
     </div>
     {renaming && <form className="thread-rename" onSubmit={e=>{e.preventDefault();void rename();}}>
       <input aria-label="Название чата" autoFocus maxLength={100} value={title} onChange={e=>setTitle(e.target.value)} onKeyDown={e=>{if(e.key==="Escape")setRenaming(false);}}/>
@@ -94,6 +97,6 @@ export function Conversations({id,client,selectClient,terminal,changed}:{
     {error && <p role="alert">{error}</p>}
     {notice && <small className="thread-notice" role="status">{notice}</small>}
     {current && <ProjectChat key={current.id} id={id} client={client} thread={current.id} revision={revision}
-      inTerminal={!!current.terminal} terminal={()=>void terminal()} changed={changed}/>}
+      inTerminal={!!current.terminal && !current.live} openTask={turn=>void terminal(current.id,turn)} terminal={()=>void terminal()} changed={changed}/>}
   </section>;
 }
