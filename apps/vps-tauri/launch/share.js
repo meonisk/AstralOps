@@ -14,10 +14,12 @@ function render(result) {
       result.automatic === "vm" ? "Виртуальная машина" : "Папка проекта";
     document.querySelector("main>p").textContent =
       result.settings?.folder || "Ubuntu на этом компьютере";
+    if (result.shared) { $("stop").textContent = "Отключить этот VPS"; $("restart").textContent = "Подключить этот VPS"; }
     $("connected").hidden = true;
     $("status").textContent = active
       ? "Окружение работает."
       : "Окружение остановлено.";
+    if (result.connecting) $("status").textContent = "Доступ включён. Соединяемся с VPS…";
     $("stop").hidden = !active;
     $("restart").hidden = active;
     return;
@@ -111,9 +113,51 @@ if (window.astralopsCreate) {
       $("error").textContent = String(error);
       $("status").textContent = "Создание не завершено.";
     });
+  async function chooseResource() {
+    const choices = await invoke("existing_resources");
+    const vm = window.astralopsCreate === "vm";
+    if (!choices.length) {
+      if (vm) $("vm-settings").style.display = "grid";
+      else await create(null);
+      return;
+    }
+    $("status").textContent = "";
+    document.querySelector("h1").textContent = vm ? "Выберите Ubuntu" : "Выберите рабочую папку";
+    document.querySelector("main>p").textContent =
+      "Можно предоставить этому VPS уже существующее окружение. Оба VPS получат доступ к одним и тем же файлам и процессам.";
+    const box = document.createElement("section");
+    $("status").before(box);
+    for (const resource of choices) {
+      const button = document.createElement("button");
+      button.textContent = resource.origin ? resource.label + " · " + new URL(resource.origin).host : resource.label;
+      button.type = "button";
+      button.onclick = async () => {
+        for (const b of box.querySelectorAll("button")) b.disabled = true;
+        $("status").textContent = "Подключаем этот VPS к выбранному окружению…";
+        try {
+          await invoke("share_existing", {id: resource.id});
+          await invoke("return_connection");
+        } catch (e) {
+          $("error").textContent = String(e);
+          $("status").textContent = "";
+          for (const b of box.querySelectorAll("button")) b.disabled = false;
+        }
+      };
+      box.append(button);
+    }
+    const add = document.createElement("button");
+    add.textContent = vm ? "Создать другую Ubuntu" : "Выбрать другую папку…";
+    add.onclick = () => {
+      box.remove();
+      if (vm) $("vm-settings").style.display = "grid";
+      else void create(null);
+    };
+    box.append(add);
+  }
+  chooseResource().catch(e => { $("error").textContent = String(e); });
   if (window.astralopsCreate === "vm") {
     const form = $("vm-settings");
-    form.style.display = "grid";
+
     $("status").textContent = "";
     form.onsubmit = async e => {
       e.preventDefault();
@@ -124,7 +168,7 @@ if (window.astralopsCreate) {
       try { await create(["vm-cpu","vm-ram","vm-disk"].map(id => $(id).valueAsNumber)); }
       finally { button.disabled = false; }
     };
-  } else { create(null); }
+  }
 
 } else {
   run(() => invoke("inspect"), "Проверка комплекта…");

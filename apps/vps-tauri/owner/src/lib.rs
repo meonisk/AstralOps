@@ -1,4 +1,5 @@
 mod automatic;
+mod shared;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::Ipv4Addr;
@@ -109,6 +110,9 @@ impl Kit {
         Ok(file)
     }
     fn status(&self) -> Result<Value> {
+        if let Some(state) = shared::managed(self, None)? {
+            return Ok(state);
+        }
         if self.download.join("automatic.json").exists() && automatic::data(self)?["mode"] == "vm" {
             return automatic::vm_status(self);
         }
@@ -216,7 +220,7 @@ pub fn open_owner(
                 "window.astralopsIntegrated=true;window.astralopsCreate={};",
                 serde_json::json!(auto.map(|(mode, _, _)| mode))
             ))
-            .title("AstralOps · Папка этого ПК")
+            .title(format!("AstralOps · Ресурс этого ПК для {origin}"))
             .inner_size(680., 720.)
             .build()
             .map_err(err)?;
@@ -384,9 +388,26 @@ async fn offer(
     .map_err(err)?
 }
 #[tauri::command]
+async fn existing_resources(win: tauri::WebviewWindow) -> Result<Vec<Value>> {
+    local(&win)?;
+    shared::choices(&window_kit(&win)?)
+}
+#[tauri::command]
+async fn share_existing(win: tauri::WebviewWindow, id: String) -> Result<Value> {
+    local(&win)?;
+    tauri::async_runtime::spawn_blocking(move || shared::attach(&window_kit(&win)?, &id))
+        .await
+        .map_err(err)?
+}
+#[tauri::command]
 async fn create_selected(win: tauri::WebviewWindow, resources: Option<[u16; 3]>) -> Result<Value> {
     local(&win)?;
     let kit = window_kit(&win)?;
+    if kit.download.join("resource-id").exists() {
+        return Err(
+            "Для этого подключения уже выбрано окружение. Повторите его подключение.".into(),
+        );
+    }
     let mode = automatic::data(&kit)?;
     if mode["mode"] == "vm" {
         let [cpu, ram, disk] = resources.unwrap_or([2, 2, 8]);
@@ -419,12 +440,19 @@ async fn restart_managed(win: tauri::WebviewWindow) -> Result<Value> {
     local(&win)?;
     tauri::async_runtime::spawn_blocking(move || {
         let kit = window_kit(&win)?;
+        if let Some(state) = shared::managed(&kit, Some(true))? {
+            return Ok(state);
+        }
         let mode = automatic::data(&kit)?;
         if mode["mode"] == "vm" {
             return automatic::vm(&kit);
         }
         let _guard = kit.lock()?;
-        kit.docker(&["up", "-d", "--no-build"])?;
+        if kit.root.join("shared").exists() {
+            drop(_guard);
+            return shared::managed(&kit, Some(true))?.ok_or("Ресурс недоступен".into());
+        }
+        kit.docker(&["up", "-d", "--no-build", "workspace", "gateway"])?;
         kit.status()
     })
     .await
@@ -471,7 +499,14 @@ async fn revoke(win: tauri::WebviewWindow) -> Result<Value> {
     local(&win)?;
     tauri::async_runtime::spawn_blocking(move || {
         let kit = window_kit(&win)?;
+        if let Some(state) = shared::managed(&kit, Some(false))? {
+            return Ok(state);
+        }
         let _guard = kit.lock()?;
+        if kit.root.join("shared").exists() {
+            drop(_guard);
+            return shared::managed(&kit, Some(false))?.ok_or("Ресурс недоступен".into());
+        }
         if kit.download.join("automatic.json").exists() && automatic::data(&kit)?["mode"] == "vm" {
             return automatic::stop_vm(&kit);
         }
@@ -488,6 +523,8 @@ pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         offer,
         revoke,
         return_connection,
+        existing_resources,
+        share_existing,
         create_selected,
         restart_managed,
         cancel_create

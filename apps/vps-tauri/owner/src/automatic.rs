@@ -9,7 +9,7 @@ fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     cmd
 }
 
-fn multipass(install: bool) -> Result<PathBuf> {
+pub(super) fn multipass(install: bool) -> Result<PathBuf> {
     let exe = PathBuf::from(std::env::var_os("ProgramFiles").ok_or("Недоступен Program Files")?)
         .join("Multipass/bin/multipass.exe");
     if !exe.exists() && install {
@@ -38,7 +38,7 @@ fn multipass(install: bool) -> Result<PathBuf> {
     Ok(exe)
 }
 
-fn mp(exe: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
+pub(super) fn mp(exe: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
     let mut cmd = command(exe);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     if input.is_some() {
@@ -93,7 +93,7 @@ pub(super) fn save_config(dir: &Path, mode: &str, port: &str, pin: &str) -> Resu
 }
 
 // The destination is fixed by the resource implementation. No host paths or shell input come from the relay.
-fn link_script(kit: &Kit, target: &str) -> Result<String> {
+pub(super) fn link_script(kit: &Kit, target: &str) -> Result<String> {
     let cfg = data(kit)?;
     let url = tauri::Url::parse(portal().ok_or("Сборка не привязана к VPS")?).map_err(err)?;
     let host = url.host_str().ok_or("Не указан VPS")?;

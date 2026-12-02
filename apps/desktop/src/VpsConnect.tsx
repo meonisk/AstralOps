@@ -144,7 +144,7 @@ export function Connect({
         <Folder />
         <span>
           <strong>Папка на этом ПК</strong>
-          <small>Выбрать каталог в проводнике</small>
+          <small>Выбрать рабочее окружение или папку в проводнике</small>
         </span>
       </button>
       <button
@@ -154,8 +154,8 @@ export function Connect({
       >
         <Monitor />
         <span>
-          <strong>Новая виртуальная машина</strong>
-          <small>Ubuntu на этом ПК · выбор CPU, памяти и диска</small>
+          <strong>Виртуальная машина</strong>
+          <small>Выбрать существующую Ubuntu или создать новую</small>
         </span>
       </button>
       <button
