@@ -111,6 +111,10 @@ fn main() {
                     false
                   })
                   .on_page_load(move|win,event|{
+                    if event.event()==PageLoadEvent::Finished && event.url().origin().ascii_serialization()==origin && event.url().path()=="/ui/vps.html" {
+                        let js=include_str!(concat!(env!("OUT_DIR"), "/fallback.js"));
+                        let _=win.eval(format!("{{const expectedOrigin={origin:?};{js}}}"));
+                    }
                     #[cfg(windows)]
                     if event.event()==PageLoadEvent::Finished && event.url().origin().ascii_serialization()==origin && event.url().path()=="/login"{
                         fill_login(win,origin.clone());
