@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# Ubuntu 24.04 amd64, invoked over an authenticated SSH connection.
+# Ubuntu amd64 with systemd, invoked over an authenticated SSH connection.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 cd "$(dirname "$0")"
 ip=${1:?public IPv4}
 source /etc/os-release
-[[ $ID == ubuntu && $VERSION_ID == 24.04 && $(uname -m) == x86_64 && $(id -u) == 0 ]] || { echo "Requires Ubuntu 24.04 amd64 and root or sudo"; exit 1; }
+[[ $ID == ubuntu && $(uname -m) == x86_64 && $(id -u) == 0 ]] && dpkg --compare-versions "$VERSION_ID" ge 24.04 || { echo "Requires Ubuntu 24.04 or newer, amd64, and root or sudo"; exit 1; }
+stage=system
+trap 'printf "ASTRALOPS_FAILED stage=%s line=%s\n" "$stage" "$LINENO" >&2' ERR
 exec 9>/run/astralops-install.lock
 flock -n 9 || { echo "Another installation is running"; exit 1; }
 if systemctl is-active --quiet astralops-portal && systemctl is-active --quiet astralops-web; then exit 0; fi
-apt-get update -qq
+stage=packages
+apt-get -o Acquire::Retries=3 update -qq
 apt-get install -y python3-aiohttp python3-bcrypt qrencode openssh-server ca-certificates
 if ! docker compose version >/dev/null 2>&1; then apt-get install -y docker.io docker-compose-v2; fi
 systemctl enable --now docker
+stage=agents
 docker build -t astralops-private-cli:latest private-cli
+stage=workspace
 docker build -t astralops-ssh-workspace:offline ssh-workspace
 gateway=$(awk '$1 == "image:" {print $2}' compose.yaml)
 docker pull "$gateway"
 docker tag "$gateway" astralops-ssh-gateway:offline
+stage=core
 ASTRALOPS_PREBUILT_IMAGES=1 bash install.sh
+stage=portal
 base=/opt/astralops
 state=/var/lib/astralops
 getent group astralops-web >/dev/null || groupadd --system astralops-web

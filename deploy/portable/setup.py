@@ -20,16 +20,39 @@ BASE = Path(os.environ["LOCALAPPDATA"]) / "AstralOps"
 BUNDLE = Path(sys.executable).parent / "server.tar.gz"
 
 
-def remote(client, command, password=None):
+def remote(client, command, password=None, *, action="Выполнение команды на VPS"):
     stdin, stdout, _ = client.exec_command(command, timeout=1800)
     if password is not None:
         stdin.write(password + "\n")
         stdin.flush()
     stdin.channel.shutdown_write()
     data = stdout.read()
-    if stdout.channel.recv_exit_status():
-        raise RuntimeError("Команда на VPS завершилась ошибкой. Проверьте права sudo, доступ VPS к интернету и журнал установки /var/log/astralops-install.log.")
+    code = stdout.channel.recv_exit_status()
+    if code:
+        raise RuntimeError(f"{action} — код завершения {code}.")
     return data
+
+
+def install_error(log, fallback):
+    stages = {"packages":"Установка системных пакетов", "agents":"Сборка образа агентов",
+              "workspace":"Подготовка контейнера проекта", "core":"Запуск службы проектов",
+              "portal":"Настройка панели", "system":"Проверка системы"}
+    text = log.decode(errors="replace").lower()
+    markers = re.findall(r"astralops_failed stage=([a-z]+) line=(\d+)", text)
+    stage, line = markers[-1] if markers else ("","")
+    context = stages.get(stage, fallback)
+    for pattern, reason in [
+        ("no space left", "на сервере закончилось место"),
+        ("temporary failure resolving", "сервер не может разрешить DNS-имя"),
+        ("toomanyrequests", "достигнут лимит загрузки образов из реестра"),
+        ("another installation is running", "на сервере уже выполняется установка"),
+        ("unable to locate package", "пакет отсутствует в подключённых репозиториях Ubuntu"),
+        ("cannot connect to the docker daemon", "служба Docker недоступна"),
+        ("could not get lock", "менеджер пакетов занят другой операцией"),
+    ]:
+        if pattern in text:
+            return f"{context} — {reason}."
+    return context + (f" — сбой в строке {line} установщика." if line else "") + " Журнал на VPS: /var/log/astralops-install.log."
 
 
 class ConfirmKey(paramiko.MissingHostKeyPolicy):
@@ -91,7 +114,10 @@ def install(ip, username, password, ask, status):
         if state != b"active":
             if not BUNDLE.is_file():
                 raise RuntimeError("Распакуйте ZIP полностью. Рядом с приложением нужен server.tar.gz.")
-            remote(client, sudo + "true", auth)
+            remote(client, sudo + "true", auth, action="Проверка прав root / sudo")
+            info = remote(client, '. /etc/os-release && printf "%s %s %s" "$ID" "$VERSION_ID" "$(uname -m)"', action="Определение версии Linux").decode().split()
+            if len(info) != 3 or info[0] != "ubuntu" or info[2] != "x86_64" or not re.fullmatch(r"[0-9]+\.[0-9]+",info[1]) or tuple(map(int,info[1].split("."))) < (24,4):
+                raise RuntimeError("Обнаружена система " + " ".join(info)[:80] + ". Для установки нужна Ubuntu 24.04 или новее на x86-64.")
             stage = remote(client, "mktemp -d /tmp/astralops-XXXXXXXXXXXX").decode().strip()
             if not re.fullmatch(r"/tmp/astralops-[a-zA-Z0-9]{12}", stage):
                 raise RuntimeError("VPS не предоставил каталог установки.")
@@ -109,7 +135,11 @@ def install(ip, username, password, ask, status):
                 status("Устанавливаем службы и собираем окружения. Это может занять несколько минут…")
                 command = f"cd {stage} && tar -xzf server.tar.gz && " + sudo + "sh -c " + shlex.quote(
                     "umask 077; bash bootstrap.sh " + ip + " </dev/null >/var/log/astralops-install.log 2>&1")
-                remote(client, command, auth)
+                try:
+                    remote(client, command, auth, action="Установка служб")
+                except RuntimeError as failure:
+                    log = remote(client, sudo + "tail -c 16384 /var/log/astralops-install.log 2>/dev/null || true", auth)
+                    raise RuntimeError(install_error(log, str(failure))) from failure
             finally:
                 remote(client, "rm -rf -- " + shlex.quote(stage))
         status("Проверяем защищённый вход на VPS…")
@@ -201,7 +231,7 @@ def main():
             profile_buttons.append(saved_button)
         ttk.Separator(panel).pack(fill="x",pady=10)
     ttk.Label(panel,text="Подключить Linux VPS",font=("Segoe UI",16)).pack(anchor="w")
-    ttk.Label(panel,text="Для новой установки нужна Ubuntu 24.04 x86-64 и учётная запись с правами root или sudo. Для готовой панели достаточно доступа по SSH.",wraplength=390).pack(anchor="w",pady=8)
+    ttk.Label(panel,text="Для новой установки нужна Ubuntu 24.04 или новее, x86-64 и учётная запись с правами root или sudo. Для готовой панели достаточно доступа по SSH.",wraplength=390).pack(anchor="w",pady=8)
     msg=tk.StringVar()
     fields=[]
     for label,default in [("IPv4 сервера",os.environ.get("ASTRALOPS_SETUP_IP","")),("Пользователь SSH","root"),("Пароль SSH","")]:
