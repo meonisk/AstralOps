@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { AgentKind, ConnectionState, Workspace, WorkspaceConnection } from "../types";
@@ -26,9 +27,10 @@ export function StatusBar({
   sessionTitle,
 }: StatusBarProps): React.JSX.Element {
   const { t } = useTranslation(["common", "desktop"]);
+  const [copyResult, setCopyResult] = useState<{ id: string; ok: boolean } | null>(null);
   const agent = sessionAgent ?? activeWorkspace?.agent;
   const title = sessionTitle || activeWorkspace?.name || "AstralOps";
-  const path = activeWorkspace?.target === "ssh" ? sshDisplayPath(activeWorkspace, activeWorkspaceConnection) : activeWorkspace?.local_cwd;
+  const path = activeWorkspace?.target === "ssh" ? activeWorkspace.ssh?.remote_cwd : activeWorkspace?.local_cwd;
   const effectiveState = statusBarState(activeWorkspace, activeWorkspaceConnection, connectionState, sessionState);
 
   return (
@@ -44,6 +46,22 @@ export function StatusBar({
           {path ? <span className="truncate">{path}</span> : null}
           {agent ? <span className="shrink-0 text-[#c2bfb8]">·</span> : null}
           {agent ? <span className={`shrink-0 ${sessionStateClass(effectiveState)}`}>{sessionStateLabel(effectiveState, t)}</span> : null}
+          {activeWorkspace?.target === "ssh" && (
+            <button type="button" className="[-webkit-app-region:no-drag] shrink-0 rounded px-2 py-1 text-[var(--ao-text-soft)] hover:bg-[var(--ao-hover)]"
+              title={activeWorkspace.id}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(activeWorkspace.id);
+                  setCopyResult({ id: activeWorkspace.id, ok: true });
+                } catch {
+                  setCopyResult({ id: activeWorkspace.id, ok: false });
+                }
+              }}>
+              <span aria-live="polite">{copyResult?.id === activeWorkspace.id
+                ? (copyResult.ok ? t("desktop:statusBar.copiedId") : activeWorkspace.id)
+                : t("desktop:statusBar.copyId")}</span>
+            </button>
+          )}
           {queuedCount > 0 ? (
             <>
               <span className="shrink-0 text-[#c2bfb8]">·</span>
@@ -79,18 +97,6 @@ function statusBarState(
 
 function agentLabel(agent: AgentKind): string {
   return agent === "claude" ? "Claude" : "Codex";
-}
-
-function sshDisplayPath(workspace: Workspace, connection?: WorkspaceConnection | null): string {
-  if (connection?.display_cwd) return connection.display_cwd;
-  const cwd = workspace.ssh?.remote_cwd ?? "";
-  const endpoint = workspace.ssh?.endpoint ?? "";
-  const at = endpoint.lastIndexOf("@");
-  const user = connection?.remote_user || (at >= 0 ? endpoint.slice(0, at) : "");
-  const host = connection?.remote_host || (at >= 0 ? endpoint.slice(at + 1) : endpoint);
-  if (user && host) return `${user}@${host}:${cwd}`;
-  if (host) return `${host}:${cwd}`;
-  return cwd;
 }
 
 function sessionStateLabel(state: NonNullable<StatusBarProps["sessionState"]>, t: TFunction): string {

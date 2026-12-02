@@ -113,6 +113,8 @@ export const resources = {
         importAction: "Import",
       },
       statusBar: {
+        copyId: "Copy project ID",
+        copiedId: "Project ID copied",
         queued: "Queued {{count}}",
         states: {
           idle: "Idle",
@@ -180,7 +182,7 @@ export const resources = {
         local: "Local",
         localDescription: "Host local directory",
         sshDescription: "Host connects to SSH",
-        sshAddress: "SSH address",
+        sshAddress: "SSH alias or address",
         port: "Port",
         directory: "Directory",
         name: "Name",
@@ -635,6 +637,8 @@ export const resources = {
         importAction: "导入",
       },
       statusBar: {
+        copyId: "复制项目 ID",
+        copiedId: "已复制项目 ID",
         queued: "已排队 {{count}}",
         states: {
           idle: "空闲",
@@ -702,7 +706,7 @@ export const resources = {
         local: "本地",
         localDescription: "Host 本地目录",
         sshDescription: "Host 连接 SSH",
-        sshAddress: "SSH 地址",
+        sshAddress: "SSH 别名或地址",
         port: "端口",
         directory: "目录",
         name: "名称",

@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, Folder, FolderGit2, HardDrive, LoaderCircle, RefreshCw, Server, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CreateWorkspaceRequest } from "@astralops/protocol";
 import type { HostFileSystemBrowseParams, HostFileSystemBrowseResult, HostFileSystemEntry, HostFileSystemRoot, WorkspaceDraft } from "../types";
@@ -36,12 +36,13 @@ export function WorkspaceModal({
   const [browseLoading, setBrowseLoading] = useState(false);
   const [browseError, setBrowseError] = useState("");
 
+  const browseVersion = useRef(0);
   const selectedPath = draft.target === "ssh" ? draft.ssh_remote_cwd : draft.local_cwd;
-  const canBrowseSSH = draft.ssh_endpoint.trim() !== "";
+  const canBrowseSSH = draft.ssh_endpoint.trim() !== "" && Number.isInteger(draft.ssh_port) && draft.ssh_port >= 1 && draft.ssh_port <= 65535;
   const canCreate =
     draft.target === "local"
       ? draft.local_cwd.trim() !== ""
-      : draft.ssh_endpoint.trim() !== "" && draft.ssh_remote_cwd.trim().startsWith("/");
+      : canBrowseSSH && draft.ssh_remote_cwd.trim().startsWith("/");
 
   const sshConfig = useMemo(
     () => ({
@@ -61,27 +62,33 @@ export function WorkspaceModal({
     setBrowseLoading(false);
     setBrowseError("");
     void browse({ target: "local" });
+    return () => { browseVersion.current++; };
   }, [open]);
 
   if (!open) return null;
 
   async function browse(input: HostFileSystemBrowseParams): Promise<void> {
+    const version = ++browseVersion.current;
     setBrowseLoading(true);
     setBrowseError("");
     try {
       const result = await onBrowseFileSystem(input);
+      if (version !== browseVersion.current) return;
       setBrowseResult(result);
       if (result.target === "ssh") {
         setDraft((current) => ({ ...current, ssh_remote_cwd: result.path }));
       }
     } catch (browseFailure) {
+      if (version !== browseVersion.current) return;
       setBrowseError(browseFailure instanceof Error ? browseFailure.message : String(browseFailure));
     } finally {
-      setBrowseLoading(false);
+      if (version === browseVersion.current) setBrowseLoading(false);
     }
   }
 
   function setTarget(target: WorkspaceDraft["target"]): void {
+    browseVersion.current++;
+    setBrowseLoading(false);
     setDraft((current) => ({ ...current, target }));
     setBrowseResult(null);
     setBrowseError("");
@@ -119,7 +126,7 @@ export function WorkspaceModal({
       const request: CreateWorkspaceRequest =
         draft.target === "ssh"
           ? {
-              name: draft.name || draft.ssh_endpoint || "SSH",
+              name: draft.name.trim(),
               target: "ssh",
               ssh: {
                 endpoint: draft.ssh_endpoint.trim(),
@@ -178,7 +185,8 @@ export function WorkspaceModal({
               <Field label={t("desktop:workspaceModal.sshAddress")}>
                 <input
                   className="h-10 w-full rounded-lg border border-[#e7e5e0] bg-[#f7f6f3] px-3 font-mono text-[13px] outline-none focus:border-[#2563eb]"
-                  placeholder="root@example.com"
+                  aria-label={t("desktop:workspaceModal.sshAddress")}
+                  placeholder="astral-workspace"
                   value={draft.ssh_endpoint}
                   onChange={(event) => setDraft((current) => ({ ...current, ssh_endpoint: event.target.value }))}
                 />
@@ -187,6 +195,8 @@ export function WorkspaceModal({
                 <Field label={t("desktop:workspaceModal.port")}>
                   <input
                     className="h-10 w-full rounded-lg border border-[#e7e5e0] bg-[#f7f6f3] px-3 font-mono text-[13px] outline-none focus:border-[#2563eb]"
+                    aria-label={t("desktop:workspaceModal.port")}
+                    max={65535}
                     min={1}
                     type="number"
                     value={draft.ssh_port}
@@ -197,7 +207,8 @@ export function WorkspaceModal({
                   <div className="flex min-w-0 gap-2">
                     <input
                       className="h-10 min-w-0 flex-1 rounded-lg border border-[#e7e5e0] bg-[#f7f6f3] px-3 font-mono text-[13px] outline-none focus:border-[#2563eb]"
-                      placeholder="/home/user/project"
+                      aria-label={t("desktop:workspaceModal.directory")}
+                      placeholder="/workspace"
                       value={draft.ssh_remote_cwd}
                       onChange={(event) => setDraft((current) => ({ ...current, ssh_remote_cwd: event.target.value }))}
                     />
@@ -230,6 +241,7 @@ export function WorkspaceModal({
           <Field label={t("desktop:workspaceModal.name")}>
             <input
               className="h-10 w-full rounded-lg border border-[#e7e5e0] bg-[#f7f6f3] px-3 text-[14px] outline-none focus:border-[#2563eb]"
+              aria-label={t("desktop:workspaceModal.name")}
               placeholder={t("desktop:workspaceModal.defaultNamePlaceholder")}
               value={draft.name}
               onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
@@ -268,7 +280,7 @@ function DirectoryBrowser({ canBrowse, error, loading, result, selectedPath, tar
   const roots = result?.roots ?? [];
   return (
     <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-[#e7e5e0]">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[#e7e5e0] bg-[#faf9f6] px-3">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[#e7e5e0] bg-[var(--ao-panel-soft)] px-3">
         <button
           className="grid size-7 shrink-0 place-items-center rounded-md text-[var(--ao-muted-strong)] hover:bg-black/[0.055] disabled:cursor-default disabled:opacity-35"
           type="button"
@@ -278,7 +290,7 @@ function DirectoryBrowser({ canBrowse, error, loading, result, selectedPath, tar
         >
           <ChevronLeft size={16} strokeWidth={1.9} />
         </button>
-        <div className="min-w-0 flex-1 truncate font-mono text-[12px] font-semibold text-[#343438]">{result?.path || (target === "ssh" ? t("desktop:workspaceModal.fillSshBeforeBrowse") : t("common:states.loading"))}</div>
+        <div className="min-w-0 flex-1 truncate font-mono text-[12px] font-semibold text-[#343438]">{result?.path || (target === "ssh" ? selectedPath || (canBrowse ? t("common:actions.browse") : t("desktop:workspaceModal.fillSshBeforeBrowse")) : t("common:states.loading"))}</div>
         <button
           className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-black/[0.055] px-2 text-[12px] font-semibold text-[var(--ao-text)] hover:bg-black/[0.08] disabled:cursor-default disabled:opacity-50"
           type="button"
@@ -390,6 +402,7 @@ function TargetChoice({ active, description, icon, label, onClick }: TargetChoic
       className={`flex min-h-[64px] items-center gap-3 rounded-lg border px-3 text-left transition-colors ${
         active ? "border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8]" : "border-[#e7e5e0] bg-[#f7f6f3] text-[#343438] hover:bg-[#f1f0ec]"
       }`}
+      aria-pressed={active}
       type="button"
       onClick={onClick}
     >

@@ -7948,3 +7948,15 @@ func assertCodexConfigUnchanged(t *testing.T, configPath string) {
 		t.Fatalf("codex config changed: %s", body)
 	}
 }
+func TestSSHProjectDisplayName(t *testing.T) {
+	for _, tc := range []struct{ name, cwd, want string }{
+		{"", "/workspace/build", "build"}, {"agent@192.0.2.1", "/workspace/build/", "build"},
+		{"Build Lab", "/workspace", "Build Lab"}, {"", "/", "ws_test"},
+	} {
+		ws := Workspace{ID: "ws_test", Target: "ssh", Name: tc.name, SSH: &SSHConfig{Endpoint: "agent@192.0.2.1", RemoteCWD: tc.cwd}}
+		normalizeSSHWorkspaceName(&ws)
+		if ws.Name != tc.want {
+			t.Fatalf("%q at %q: got %q, want %q", tc.name, tc.cwd, ws.Name, tc.want)
+		}
+	}
+}

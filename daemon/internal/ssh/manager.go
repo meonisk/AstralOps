@@ -384,15 +384,7 @@ func (m *Manager) Call(ctx context.Context, ws protocol.Workspace, method string
 			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
 		}
 	}
-	if lastErr == nil {
-		lastErr = errors.New("ssh operation failed")
-	}
-	message := fmt.Sprintf("ssh operation failed after %d attempts: %s", ProxyMaxAttempts, lastErr.Error())
-	m.markDegraded(ws, message)
-	if m.deps.StopWorkspaceSessions != nil {
-		m.deps.StopWorkspaceSessions(ws.ID, message)
-	}
-	return errors.New(message)
+	return m.finishFailedOperation(ws, lastErr)
 }
 
 func (m *Manager) callEphemeral(ctx context.Context, ws protocol.Workspace, method string, params any, out any) error {
@@ -657,15 +649,16 @@ func (m *Manager) startEventProcess(ctx context.Context, ws protocol.Workspace, 
 			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
 		}
 	}
-	if lastErr == nil {
-		lastErr = errors.New("ssh operation failed")
-	}
-	message := fmt.Sprintf("ssh operation failed after %d attempts: %s", ProxyMaxAttempts, lastErr.Error())
-	m.markDegraded(ws, message)
+	return nil, nil, nil, nil, m.finishFailedOperation(ws, lastErr)
+}
+
+func (m *Manager) finishFailedOperation(ws protocol.Workspace, cause error) error {
+	const message = "SSH workspace disconnected; check connection details in AstralOps"
+	m.markDegraded(ws, fmt.Sprintf("ssh operation failed after %d attempts: %v", ProxyMaxAttempts, cause))
 	if m.deps.StopWorkspaceSessions != nil {
 		m.deps.StopWorkspaceSessions(ws.ID, message)
 	}
-	return nil, nil, nil, nil, errors.New(message)
+	return errors.New(message)
 }
 
 func killStartedEventProcess(proxy *ProxyClient, startMethod string, id string) {

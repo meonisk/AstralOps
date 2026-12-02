@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -87,6 +88,7 @@ func loadStore(dataDir string) (*store, error) {
 	for _, p := range workspaceFiles {
 		var ws Workspace
 		if body, err := os.ReadFile(p); err == nil && json.Unmarshal(body, &ws) == nil {
+			normalizeSSHWorkspaceName(&ws)
 			st.workspaces[ws.ID] = ws
 		}
 	}
@@ -564,6 +566,7 @@ func (s *store) createWorkspace(req createWorkspaceRequest) (Workspace, error) {
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
+	normalizeSSHWorkspaceName(&ws)
 	if ws.Name == "" {
 		ws.Name = id
 	}
@@ -605,6 +608,17 @@ func (s *store) createWorkspace(req createWorkspaceRequest) (Workspace, error) {
 	s.workspaces[id] = ws
 	s.mu.Unlock()
 	return ws, nil
+}
+
+func normalizeSSHWorkspaceName(ws *Workspace) {
+	if ws.Target != "ssh" || ws.SSH == nil || (ws.Name != "" && ws.Name != strings.TrimSpace(ws.SSH.Endpoint)) {
+		return
+	}
+	name := path.Base(strings.TrimSpace(ws.SSH.RemoteCWD))
+	if name == "." || name == "/" || name == ws.SSH.Endpoint {
+		name = ws.ID
+	}
+	ws.Name = name
 }
 
 func workspaceAgentOrDefault(agent AgentKind) AgentKind {

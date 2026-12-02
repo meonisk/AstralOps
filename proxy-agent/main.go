@@ -92,6 +92,10 @@ type ptySession struct {
 }
 
 func main() {
+	// OpenSSH adds transport addresses to the remote login environment.
+	for _, key := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "SSH_AUTH_SOCK"} {
+		os.Unsetenv(key)
+	}
 	selfTest := flag.Bool("self-test", false, "exit after verifying the helper can execute")
 	flag.StringVar(&rootCWD, "cwd", "", "remote cwd for relative paths")
 	flag.Parse()

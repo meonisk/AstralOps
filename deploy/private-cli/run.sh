@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# < 2 )) || [[ ! $2 =~ ^ws_[a-zA-Z0-9_-]+$ ]]; then
+  echo "Usage: run.sh codex|claude|agy WORKSPACE_ID [CLI arguments]" >&2
+  exit 2
+fi
+client=$1
+export ASTRALOPS_WORKSPACE_ID=$2
+shift 2
+case "$client" in
+  codex) args=(-c 'mcp_servers.astralops_remote.command="socat"' -c 'mcp_servers.astralops_remote.args=["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]') ;;
+  claude)
+    args=(--mcp-config /bridge/mcp.json --strict-mcp-config)
+    if [[ ${1:-} == mcp ]]; then args=(); fi ;;
+  agy) args=() ;;
+  *) echo "Unknown client: $client" >&2; exit 2 ;;
+esac
+export ASTRALOPS_HELPER
+ASTRALOPS_HELPER=$(command -v "${ASTRALOPS_HELPER:-astralopsd}")
+command -v socat >/dev/null
+umask 077
+bridge=$(mktemp -d)
+profile="${XDG_DATA_HOME:-$HOME/.local/share}/astralops-cli/$client/$ASTRALOPS_WORKSPACE_ID"
+mkdir -p "$profile"
+cat > "$bridge/mcp.json" <<'JSON'
+{"mcpServers":{"astralops_remote":{"command":"socat","args":["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]}}}
+JSON
+# The accepted connection is bound to the workspace chosen by the operator.
+socat "UNIX-LISTEN:$bridge/mcp.sock,mode=0600,fork" 'SYSTEM:exec "$ASTRALOPS_HELPER" workspace-mcp "$ASTRALOPS_WORKSPACE_ID"' &
+broker=$!
+cleanup() {
+  kill "$broker" 2>/dev/null || true
+  wait "$broker" 2>/dev/null || true
+  rm -f "$bridge/mcp.sock" "$bridge/mcp.json"
+  rmdir "$bridge"
+}
+trap cleanup EXIT
+for ((i=0; i<100; i++)); do
+  [[ -S "$bridge/mcp.sock" ]] && break
+  kill -0 "$broker"
+  sleep .02
+done
+[[ -S "$bridge/mcp.sock" ]] || { echo "Workspace socket unavailable" >&2; exit 1; }
+tty=()
+if [[ -t 0 && -t 1 ]]; then tty=(-t); fi
+client_mount=()
+case "$client" in
+  agy)
+    mkdir -p "$profile/.gemini/config"
+    client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/profile/.gemini/config/mcp_config.json,readonly") ;;
+  claude)
+    client_mount=(--mount "type=bind,src=$bridge/mcp.json,dst=/work/.mcp.json,readonly") ;;
+esac
+docker run --rm -i "${tty[@]}" --user "$(id -u):$(id -g)" --cap-drop ALL \
+  --security-opt no-new-privileges --read-only --tmpfs /tmp:mode=1777 \
+  --mount "type=bind,src=$profile,dst=/profile" --env HOME=/profile \
+  --mount "type=bind,src=$bridge,dst=/bridge,readonly" \
+  "${client_mount[@]}" \
+  --entrypoint "$client" "${ASTRALOPS_CLI_IMAGE:-astralops-private-cli}" "${args[@]}" "$@"
