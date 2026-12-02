@@ -464,6 +464,7 @@ export class LocalHttpControlChannel implements ControlChannel {
     try {
       res = await fetch(`${this.baseUrl}${path}`, {
         method,
+        signal: method === "GET" && path === "/v1/workbench" ? AbortSignal.timeout(20000) : undefined,
         headers: {
           ...this.headers(auth),
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),

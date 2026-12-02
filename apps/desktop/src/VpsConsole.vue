@@ -124,6 +124,41 @@ const state = shallowRef<WorkbenchState | null>(null),
   syncError = ref(""),
   operation = ref(""),
   revision = ref(0);
+type Task = {
+  id: number;
+  workspace: string;
+  client: PrivateCLI;
+  thread: string;
+  title: string;
+  summary: string;
+  stamp: string;
+  status: "running" | "waiting" | "done" | "failed";
+};
+const tasks = computed(
+  () =>
+    (state.value as (WorkbenchState & { tasks?: Task[] }) | null)?.tasks || [],
+);
+const activeCount = computed(
+  () =>
+    tasks.value.filter((t) => t.status === "running" || t.status === "waiting")
+      .length,
+);
+const taskLabels = {
+  running: "Выполняется",
+  waiting: "Нужен ответ",
+  done: "Завершена",
+  failed: "Ошибка",
+};
+const taskDialog = ref<HTMLDialogElement>();
+const chatNavigation = ref(0);
+const requestedThread = ref("");
+function openTaskChat(task: Task) {
+  selectProject(task.workspace);
+  selectClient(task.client);
+  requestedThread.value = task.thread;
+  chatNavigation.value++;
+  taskDialog.value?.close();
+}
 const projects = computed(() =>
   Object.values(state.value?.workspaces || {}).filter(
     (ws) => ws.target === "ssh",
@@ -202,6 +237,7 @@ function changed(files: ChangedFile[]) {
     );
 }
 function selectClient(c: PrivateCLI) {
+  requestedThread.value = "";
   taskFiles.value = [];
   client.value = c;
 }
@@ -213,6 +249,7 @@ const remembered = new Map<
   { file: string; tab: FileTab; terminal: string }
 >();
 function selectProject(id: string) {
+  requestedThread.value = "";
   closeMobile();
   if (project.value)
     remembered.set(project.value.id, {
@@ -438,6 +475,17 @@ function drag(e: PointerEvent) {
         ><Server :size="14" /> VPS · {{ hostname }}</small
       ><astral-appearance />
       <button
+        v-if="hosted"
+        aria-label="Задачи VPS"
+        title="Открыть задачи всех проектов"
+        @click="
+          taskDialog?.showModal();
+          refresh();
+        "
+      >
+        Задачи{{ activeCount ? " · " + activeCount : "" }}
+      </button>
+      <button
         class="header-icon"
         aria-label="Как работать в AstralOps"
         title="Как работать в AstralOps"
@@ -451,6 +499,51 @@ function drag(e: PointerEvent) {
         </button>
       </form>
     </header>
+    <dialog
+      ref="taskDialog"
+      class="workspace-guide task-dialog"
+      aria-labelledby="task-list-title"
+      @click.self="taskDialog?.close()"
+    >
+      <div class="guide-content">
+        <div class="side-heading">
+          <h2 id="task-list-title">Задачи VPS</h2>
+          <button
+            aria-label="Закрыть список задач"
+            @click="taskDialog?.close()"
+          >
+            <X :size="17" />
+          </button>
+        </div>
+        <p v-if="syncError" role="alert">
+          Связь с VPS потеряна. Показаны последние полученные данные.
+          <button @click="refresh">Обновить</button>
+        </p>
+        <p v-else-if="!state" role="status">
+          <progress aria-label="Получаем задачи" /> Получаем задачи…
+        </p>
+        <p v-else-if="!tasks.length">
+          Задач пока нет. Отправьте сообщение агенту в чате проекта.
+        </p>
+        <ul>
+          <li v-for="task in tasks" :key="task.id">
+            <button :disabled="busy" @click="openTaskChat(task)">
+              <strong>{{ task.summary || task.title }}</strong>
+              <small
+                >{{ state?.workspaces[task.workspace]?.name }} ·
+                {{ clients[task.client] }} · {{ task.title }} ·
+                {{ new Date(task.stamp).toLocaleString("ru") }}</small
+              >
+              <span>{{ taskLabels[task.status] }}</span
+              ><progress
+                v-if="task.status === 'running'"
+                aria-label="Агент выполняет задачу"
+              />
+            </button>
+          </li>
+        </ul>
+      </div>
+    </dialog>
     <dialog
       ref="guide"
       class="workspace-guide"
@@ -696,7 +789,9 @@ function drag(e: PointerEvent) {
           </nav>
           <Conversations
             v-if="pane === 'chat' && hosted"
-            :key="project.id + ':' + client"
+            :key="project.id + ':' + client + ':' + chatNavigation"
+            :requested-thread="requestedThread"
+            @vue:mounted="requestedThread = ''"
             :id="project.id"
             :client="client"
             :select-client="selectClient"

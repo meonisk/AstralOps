@@ -17,6 +17,8 @@ const info = ref<ProjectInfo | null>(null);
 const error = ref("");
 const message = ref("");
 const busy = ref(false);
+const operation = ref("");
+const transfer = ref<{ total: number; done: number }>();
 const drag = ref(false);
 const input = ref<HTMLInputElement | null>(null);
 const repo = ref("");
@@ -48,11 +50,14 @@ watch(
 async function perform(
   task: (path: string) => Promise<ProjectInfo>,
   success: string,
+  label: string,
 ) {
   if (busy.value) return;
   const current = generation;
   const path = base.value;
   busy.value = true;
+  operation.value = label;
+  transfer.value = undefined;
   error.value = "";
   message.value = "";
   try {
@@ -80,25 +85,64 @@ function toggleContainer() {
   return perform(
     (path) => request<ProjectInfo>(path + action, "POST"),
     "Состояние обновлено",
+    action === "/stop" ? "Останавливаем контейнер…" : "Запускаем контейнер…",
   );
 }
 
 async function upload(files: File[]) {
   const previous = info.value;
   if (!files.length || !previous?.running) return;
-  await perform(async (path) => {
-    let result = previous;
-    for (const file of files) {
-      if (file.size > 32 * 1024 * 1024)
-        throw Error(file.name + ": предел 32 МиБ на файл");
-      result = await request<ProjectInfo>(
-        path + "/upload?name=" + encodeURIComponent(file.name),
-        "POST",
-        file,
+  await perform(
+    async (path) => {
+      const names = new Set<string>();
+      for (const file of files) {
+        if (file.size > 32 * 1024 * 1024)
+          throw Error(file.name + ": предел 32 МиБ на файл");
+        if (names.has(file.name))
+          throw Error(
+            "Два файла с именем " + file.name + ". Выберите разные имена.",
+          );
+        names.add(file.name);
+      }
+      const progress = { total: files.length, done: 0 };
+      transfer.value = { ...progress };
+      let next = 0;
+      const errors: string[] = [];
+      const poolSize = navigator.hardwareConcurrency >= 4 ? 2 : 1;
+      async function worker() {
+        while (next < files.length && !errors.length) {
+          const file = files[next++];
+          try {
+            await request<ProjectInfo>(
+              path + "/upload?name=" + encodeURIComponent(file.name),
+              "POST",
+              file,
+            );
+            progress.done++;
+            transfer.value = { ...progress };
+          } catch (e) {
+            errors.push(file.name + ": " + String(e));
+          }
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(poolSize, files.length) }, worker),
       );
-    }
-    return result;
-  }, "Загружено файлов: " + files.length);
+      if (errors.length && progress.done) emit("changed");
+      if (errors.length)
+        throw Error(
+          "Загружено " +
+            progress.done +
+            " из " +
+            files.length +
+            ". " +
+            errors.join(" · "),
+        );
+      return await request<ProjectInfo>(path);
+    },
+    "Загружено файлов: " + files.length,
+    "Загружаем файлы…",
+  );
 }
 
 function drop(event: DragEvent) {
@@ -118,6 +162,7 @@ function cloneRepo() {
   return perform(
     (path) => request<ProjectInfo>(path + "/clone", "POST", { url }),
     "Репозиторий загружен в /workspace",
+    "Клонируем репозиторий…",
   );
 }
 
@@ -209,7 +254,19 @@ function selectKey(event: FocusEvent) {
           />
         </details>
       </template>
-      <p v-if="busy" role="status">Выполняется операция…</p>
+      <div v-if="busy" role="status" class="operation-progress">
+        <span
+          >{{ operation }}
+          <template v-if="transfer"
+            >{{ transfer.done }} из {{ transfer.total }}</template
+          ></span
+        >
+        <progress
+          :value="transfer?.done"
+          :max="transfer?.total"
+          :aria-label="operation"
+        />
+      </div>
       <p v-if="message" role="status">{{ message }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
     </template>

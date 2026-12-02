@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue";
-import {
-  Check,
-  Copy,
-  LoaderCircle,
-  MessageSquare,
-  TerminalSquare,
-} from "@lucide/vue";
+import { Check, Copy, MessageSquare, TerminalSquare } from "@lucide/vue";
 import Button from "primevue/button";
 import VpsChatQuestion from "./VpsChatQuestion.vue";
 import VpsChatPatch from "./VpsChatPatch.vue";
@@ -34,7 +28,9 @@ async function copyAnswer() {
   } catch {
     copyStatus.value = "Копирование недоступно. Выделите текст ответа.";
   }
-  resetCopy = setTimeout(() => { copyStatus.value = ""; }, 4000);
+  resetCopy = setTimeout(() => {
+    copyStatus.value = "";
+  }, 4000);
 }
 onBeforeUnmount(() => clearTimeout(resetCopy));
 const time = computed(() => new Date(props.turn.stamp));
@@ -118,12 +114,19 @@ const elapsed = (ms: number) =>
         role="status"
         class="chat-working"
       >
-        <LoaderCircle :size="14" /> Выполняет задачу…
+        <progress aria-label="Агент выполняет задачу" /> Выполняет задачу…
       </div>
       <p v-else-if="turn.status === 'failed'" role="alert">{{ turn.answer }}</p>
       <Markdown v-else :text="turn.answer" :root="root" :open-file="openFile" />
-      <div v-if="turn.status==='done' && turn.answer" class="answer-actions">
-        <button type="button" aria-label="Скопировать ответ" title="Скопировать ответ в Markdown" @click="copyAnswer"><Copy :size="14"/> Копировать</button>
+      <div v-if="turn.status === 'done' && turn.answer" class="answer-actions">
+        <button
+          type="button"
+          aria-label="Скопировать ответ"
+          title="Скопировать ответ в Markdown"
+          @click="copyAnswer"
+        >
+          <Copy :size="14" /> Копировать
+        </button>
         <small role="status">{{ copyStatus }}</small>
       </div>
       <small

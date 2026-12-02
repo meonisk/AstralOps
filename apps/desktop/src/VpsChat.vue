@@ -198,7 +198,8 @@ function jumpQuestion() {
 }
 function trackScroll() {
   const el = scroll.value;
-  if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  if (el)
+    atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 }
 function goToLatest() {
   const el = scroll.value;
@@ -220,7 +221,9 @@ async function read() {
     if (!alive || token !== generation) return;
     lastSync = props.revision;
     if (!last || page.more) more.value = page.more;
-    const tailSnapshot = page.items.length ? JSON.stringify(page.items.at(-1)) : "";
+    const tailSnapshot = page.items.length
+      ? JSON.stringify(page.items.at(-1))
+      : "";
     const unchanged = page.items.length === 1 && tailSnapshot === lastSnapshot;
     pollDelay = unchanged ? Math.min(pollDelay + 600, 3600) : 1200;
     if (page.items.length && !unchanged) {
@@ -399,12 +402,16 @@ async function submit() {
       </div>
     </div>
     <div v-if="turns.length && !atBottom" class="chat-jump-anchor">
-      <button type="button" class="chat-jump" @click="goToLatest"><ArrowDown :size="14"/> К последнему сообщению</button>
+      <button type="button" class="chat-jump" @click="goToLatest">
+        <ArrowDown :size="14" /> К последнему сообщению
+      </button>
     </div>
     <form class="chat-composer" @submit.prevent="sendOrInsert">
       <p v-if="readError || sendError" role="alert">
         {{ sendError || readError }}
-        <button v-if="readError && !sendError" type="button" @click="refresh">Обновить переписку</button>
+        <button v-if="readError && !sendError" type="button" @click="refresh">
+          Обновить переписку
+        </button>
       </p>
       <textarea
         ref="editor"
@@ -443,6 +450,14 @@ async function submit() {
           >{{ c.label }}
         </button>
       </div>
+      <div v-if="saving || sending" role="status" class="operation-progress">
+        <span>{{
+          saving ? "Сохраняем настройки агента…" : "Передаём задачу агенту…"
+        }}</span
+        ><progress
+          :aria-label="saving ? 'Сохранение настроек' : 'Отправка задачи'"
+        />
+      </div>
       <AgentSettings
         :client="client"
         :value="prefs"
@@ -477,8 +492,12 @@ async function submit() {
               ? "Агент работает · можно писать черновик"
               : name
         }}</span>
-        <small v-if="draft.text.length >= 7200" class="draft-count">{{ draft.text.length }} / 8000</small>
-        <small v-else title="Enter отправляет сообщение, Shift+Enter добавляет строку"
+        <small v-if="draft.text.length >= 7200" class="draft-count"
+          >{{ draft.text.length }} / 8000</small
+        >
+        <small
+          v-else
+          title="Enter отправляет сообщение, Shift+Enter добавляет строку"
           >Shift+Enter · новая строка</small
         >
         <Button
@@ -492,7 +511,10 @@ async function submit() {
             (!menu &&
               (!ready || saving || inTerminal || running || !draft.text.trim()))
           "
-          ><ArrowUp :size="16" /><span>{{ menu ? "Вставить" : sending ? "Отправляем…" : "Отправить" }}</span></Button>
+          ><ArrowUp :size="16" /><span>{{
+            menu ? "Вставить" : sending ? "Отправляем…" : "Отправить"
+          }}</span></Button
+        >
       </div>
     </form>
   </section>

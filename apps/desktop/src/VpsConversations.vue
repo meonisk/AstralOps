@@ -16,6 +16,7 @@ const props = defineProps<{
   id: string;
   client: PrivateCLI;
   root: string;
+  requestedThread?: string;
   selectClient: (c: PrivateCLI) => void;
   terminal: (thread?: string, turn?: number) => Promise<void>;
   changed: (files: ChangedFile[]) => void;
@@ -44,7 +45,7 @@ const items = ref<Thread[]>([]),
   catalog = ref<AgentCatalog>(emptyCatalog),
   selected = ref("");
 try {
-  selected.value = localStorage.getItem(key) || "";
+  selected.value = props.requestedThread || localStorage.getItem(key) || "";
 } catch {}
 const current = computed(
   () =>
@@ -178,7 +179,9 @@ function saved(prefs: AgentPrefs) {
   }
 }
 const backgroundThreads = computed(() =>
-  items.value.filter(t => t.id !== current.value?.id && (t.waiting || t.running))
+  items.value.filter(
+    (t) => t.id !== current.value?.id && (t.waiting || t.running),
+  ),
 );
 const accountLabel = computed(
   () =>
@@ -265,10 +268,20 @@ const accountLabel = computed(
         }}
       </button>
     </div>
-    <nav v-if="backgroundThreads.length" class="background-chats" aria-label="Другие активные чаты">
+    <nav
+      v-if="backgroundThreads.length"
+      class="background-chats"
+      aria-label="Другие активные чаты"
+    >
       <span>Другие задачи</span>
-      <button v-for="t in backgroundThreads" :key="t.id" type="button" @click="selected=t.id">
-        <strong>{{ t.title }}</strong> · {{ t.waiting ? "ждёт ответа" : "выполняется" }}
+      <button
+        v-for="t in backgroundThreads"
+        :key="t.id"
+        type="button"
+        @click="selected = t.id"
+      >
+        <strong>{{ t.title }}</strong> ·
+        {{ t.waiting ? "ждёт ответа" : "выполняется" }}
       </button>
     </nav>
     <form v-if="renaming" class="thread-rename" @submit.prevent="rename">

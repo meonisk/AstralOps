@@ -139,3 +139,11 @@
 .background-chats { display:flex; align-items:center; gap:8px; overflow-x:auto; padding:6px 16px; border-bottom:1px solid var(--line); }
 .background-chats span { flex:none; font-size:12px; color:var(--muted); }
 .vps-console .background-chats button { flex:none; max-width:32ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:28px; padding:3px 7px; font-size:12px; }
+
+.task-dialog ul {display:grid;gap:6px;list-style:none;padding:0;}
+.task-dialog li button {display:grid;width:100%;text-align:left;gap:4px;padding:10px 12px;}
+.task-dialog li strong,.task-dialog li small {overflow-wrap:anywhere;}
+.task-dialog li span,.task-dialog li small {font-size:12px;color:var(--muted);}
+.operation-progress {display:grid;gap:5px;font-size:13px;}
+.operation-progress progress,.task-dialog progress,.chat-working progress {height:5px;width:min(100%,160px);accent-color:var(--accent);}
+.chat-working progress {width:52px;}

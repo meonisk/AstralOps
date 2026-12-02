@@ -32,6 +32,7 @@ export async function request<T>(
   const file = data instanceof File;
   const response = await fetch(path, {
     method,
+    signal: method === "GET" ? AbortSignal.timeout(45000) : undefined,
     headers: data && !file ? { "Content-Type": "application/json" } : {},
     body: file ? data : data ? JSON.stringify(data) : undefined,
   });

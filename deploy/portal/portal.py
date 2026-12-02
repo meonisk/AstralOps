@@ -75,9 +75,25 @@ def view(ws):
     return {k: ws[k] for k in ("id", "name", "target")}
 
 
+def task_overview():
+    with closing(chat.db()) as cx:
+        # Keep active tasks visible even after many newer tasks finish.
+        rows = cx.execute("""WITH recent AS (
+            SELECT id FROM turns ORDER BY id DESC LIMIT 20
+        ), relevant AS (
+            SELECT id FROM recent UNION SELECT id FROM turns WHERE status='running'
+        )
+        SELECT t.id,t.workspace,t.client,t.thread,t.status,t.run,h.title,substr(t.prompt,1,100) AS summary,t.stamp
+        FROM relevant r JOIN turns t ON t.id=r.id JOIN threads h ON h.id=t.thread
+        ORDER BY (t.status='running') DESC,t.id DESC""")
+        return [dict(row) for row in rows]
+
+
 async def workbench(r):
-    state = await snapshot()
-    records = await asyncio.to_thread(projects.core, "/v1/workspaces")
+    state, records, task_rows = await asyncio.gather(
+        snapshot(), asyncio.to_thread(projects.core, "/v1/workspaces"),
+        asyncio.to_thread(task_overview),
+    )
     workspaces = {}
     for w in records:
         if w["target"] != "ssh":
@@ -97,7 +113,15 @@ async def workbench(r):
                 tab=terms.get(record["terminal"])
                 if tab and tab["workspace_id"]==record["workspace"] and tab["shell"]==record["client"]:
                     tab.update(chat_title=record["title"],chat_thread=record["id"],terminal_role="task" if record["live_run"] else "conversation")
-    return web.json_response({"workspaces": workspaces, "terminal_tabs": terms})
+    tasks = []
+    for task in task_rows:
+        pending = chat.waiting.get(task.pop("run"))
+        if task["workspace"] in workspaces:
+            if pending and not pending[2].done():
+                task["status"] = "waiting"
+            tasks.append(task)
+    return web.json_response({"workspaces": workspaces, "terminal_tabs": terms, "tasks": tasks},
+                             headers={"Cache-Control": "no-store"})
 
 
 async def fields(r, *keys):
