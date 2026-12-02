@@ -30,11 +30,11 @@ def runtime():
     return f"http://127.0.0.1:{info['port']}", {"Authorization": "Bearer " + info["token"]}
 
 
-def core(path, payload=None):
+def core(path, payload=None, timeout=20):
     url, headers = runtime()
     headers["Content-Type"] = "application/json"
     req = Request(url + path, headers=headers, data=None if payload is None else json.dumps(payload).encode())
-    with urlopen(req, timeout=20) as res:
+    with urlopen(req, timeout=timeout) as res:
         return json.load(res)
 
 

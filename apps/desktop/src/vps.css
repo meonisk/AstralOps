@@ -367,3 +367,20 @@
     max-width: 100%;
   }
 }
+.resource-pick {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+}
+.resource-pick span {
+  display: grid;
+  gap: 2px;
+}
+.resource-pick strong {
+  font-size: 16px;
+}
+.resource-pick:hover:enabled {
+  border-color: #9eeace;
+  background: #20332d;
+}

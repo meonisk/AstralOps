@@ -10,6 +10,7 @@ from pathlib import Path
 
 import aiohttp
 import devices
+import project_links
 from signin import COOKIE, signed_in, forget, login, enroll
 from aiohttp import web
 import projects
@@ -122,6 +123,20 @@ async def ssh_key(r):
     return web.json_response({"key": (projects.SSH / "workspace.pub").read_text().strip()})
 
 
+async def automatic_prepare(r):
+    data = await fields(r,"mode")
+    async with busy:
+        return web.json_response(await asyncio.to_thread(project_links.prepare, data["mode"]))
+
+
+async def automatic_register(r):
+    data = await fields(r,"device","name","deviceName","transportKey","hostKey")
+    if not 0 < len(data["name"].strip()) <= 100:
+        raise ValueError("Некорректное имя проекта")
+    async with busy:
+        return web.json_response(view(await asyncio.to_thread(project_links.register, data)))
+
+
 async def device_prepare(r):
     data = await fields(r,"mode")
     async with busy:
@@ -162,7 +177,7 @@ async def manage(r):
             return web.json_response(result)
         mode = devices.mode_for(ws)
         if mode != "container" and not action:
-            return web.json_response({"mode":mode, "device":ws["ssh"]["endpoint"] if mode=="folder" else ""})
+            return web.json_response({"mode":mode, "device":ws["ssh"]["endpoint"] if mode in ("folder","vm") else ""})
         if action in ("start", "stop"):
             stack, port = projects.stack_for(ws)
             await asyncio.to_thread(projects.compose, stack, port, action)
@@ -190,7 +205,7 @@ async def resume_terminal(r):
         if tabs:
             return web.json_response({"terminal_id":tabs[-1]["terminal_id"]})
         path = "/v1/workspaces/" + wid
-        await asyncio.to_thread(projects.core, path + "/connect", {})
+        await asyncio.to_thread(projects.core, path + "/connect", {}, 150)
         result = await asyncio.to_thread(projects.core, path + "/private-cli/" + client, {})
         return web.json_response({"terminal_id":result["terminal_id"]})
 
@@ -242,6 +257,7 @@ async def proxy(r):
 app = web.Application(middlewares=[access], client_max_size=32 * 1024**2 + 1)
 for method, path, handler in [
     ("GET", "/login", login), ("POST", "/enroll", enroll),
+    ("POST","/devices/automatic",automatic_prepare), ("POST","/devices/automatic/register",automatic_register),
     ("POST","/devices/prepare",device_prepare), ("POST","/devices/register",device_register),
     ("GET","/devices/{key:pc-[0-9a-f]+}",device_details),
     ("GET","/devices/{key:pc-[0-9a-f]+}/kit.zip",kit), ("GET","/download/windows",desktop_download),

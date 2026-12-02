@@ -1,0 +1,9 @@
+[Unit]
+Description=AstralOps isolated project connections
+After=network.target ssh.service
+[Service]
+ExecStartPre=/usr/sbin/sshd -t -f /opt/astralops/sshd-link.conf
+ExecStart=/usr/sbin/sshd -De -f /opt/astralops/sshd-link.conf
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

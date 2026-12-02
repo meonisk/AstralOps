@@ -55,14 +55,15 @@ fn main() {
                 let origin=server.origin().ascii_serialization();
                 let allowed=origin.clone();
                 let app_handle=app.handle().clone();
-                builder=builder.initialization_script(format!("if(location.origin==={origin:?})window.astralopsDesktop=true;"))
+                builder=builder.initialization_script(format!("if(location.origin==={origin:?})Object.assign(window,{{astralopsDesktop:true,astralopsQuickCreate:true}});"))
                   .on_navigation(move|url|{
-                    if url.origin().ascii_serialization()!=allowed || url.path()!="/desktop/folder"{return true}
+                    if url.origin().ascii_serialization()!=allowed {return false}
+                    if url.path()!="/desktop/folder"{return true}
                     let query:std::collections::HashMap<_,_>=url.query_pairs().into_owned().collect();
                     if let Some(id)=query.get("id").cloned(){
-                        let app=app_handle.clone();let key=query.get("key").cloned();
+                        let app=app_handle.clone();let key=query.get("key").cloned();let config=query.get("mode").cloned().zip(query.get("port").cloned()).zip(query.get("pin").cloned());
                         tauri::async_runtime::spawn(async move{
-                            if let Err(error)=astralops_folder::open_owner(&app,&id,key.as_deref()){
+                            if let Err(error)=astralops_folder::open_owner(&app,&id,key.as_deref(),config.as_ref().map(|((m,p),k)|(m.as_str(),p.as_str(),k.as_str()))){
                                 if let Some(w)=app.get_webview_window("main"){let _=w.eval(format!("window.dispatchEvent(new CustomEvent('astralops:folder-error',{{detail:{}}}))",serde_json::json!(error)));}
                             }
                         });

@@ -379,6 +379,7 @@ function Console() {
               )}
               {adding && (
                 <Form
+                  projects={projects}
                   cancel={() => setAdding(false)}
                   done={(ws) => {
                     setState(

@@ -101,7 +101,7 @@ export function ProjectTools({
     return (
       <section className="project-tools">
         <h2>Подключённый компьютер</h2>
-        {info.mode === "folder" &&
+        {["folder", "vm"].includes(info.mode) &&
           info.device &&
           (window as Window & { astralopsDesktop?: boolean })
             .astralopsDesktop && (
@@ -112,7 +112,7 @@ export function ProjectTools({
                 )
               }
             >
-              Управлять папкой на этом ПК
+              Управлять окружением на этом ПК
             </button>
           )}
         <p>

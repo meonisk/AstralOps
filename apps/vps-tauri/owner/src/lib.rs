@@ -1,3 +1,4 @@
+mod automatic;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::Ipv4Addr;
@@ -97,6 +98,9 @@ impl Kit {
         Ok(file)
     }
     fn status(&self) -> Result<Value> {
+        if self.download.join("automatic.json").exists() && automatic::data(self)?["mode"] == "vm" {
+            return automatic::vm_status(self);
+        }
         if !self.root.join("compose.json").exists() {
             return Ok(json!({"active":false,"id":self.id,"suggestedAddress":suggested_address()}));
         }
@@ -105,7 +109,9 @@ impl Kit {
             serde_json::from_slice(&fs::read(self.root.join("owner.json")).map_err(err)?)
                 .map_err(err)?;
         let active = up.lines().any(|s| s == "workspace") && up.lines().any(|s| s == "gateway");
-        Ok(json!({"active":active,"id":self.id,"settings":owner}))
+        Ok(
+            json!({"active":active,"id":self.id,"settings":owner,"automatic":if self.download.join("automatic.json").exists(){Some("folder")}else{None}}),
+        )
     }
 }
 
@@ -139,7 +145,12 @@ fn window_kit(win: &tauri::WebviewWindow) -> Result<Kit> {
         Kit::load()
     }
 }
-pub fn open_owner(app: &tauri::AppHandle, id: &str, key: Option<&str>) -> Result<()> {
+pub fn open_owner(
+    app: &tauri::AppHandle,
+    id: &str,
+    key: Option<&str>,
+    auto: Option<(&str, &str, &str)>,
+) -> Result<()> {
     let dir = kit_dir(id)?;
     if let Some(public) = key {
         let parts: Vec<_> = public.split_whitespace().collect();
@@ -162,18 +173,32 @@ pub fn open_owner(app: &tauri::AppHandle, id: &str, key: Option<&str>) -> Result
         fs::write(dir.join("project-id"), id).map_err(err)?;
         fs::write(dir.join("authorized_keys"), public).map_err(err)?;
     }
+    if let Some((mode, port, pin)) = auto {
+        automatic::save_config(&dir, mode, port, pin)?;
+    }
     Kit::from_dir(dir)?;
     let label = format!("share-{id}");
     if let Some(w) = app.get_webview_window(&label) {
         w.show().map_err(err)?;
         return w.set_focus().map_err(err);
     }
-    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("share.html".into()))
-        .initialization_script("window.astralopsIntegrated=true;")
-        .title("AstralOps · Папка этого ПК")
-        .inner_size(680., 720.)
-        .build()
-        .map_err(err)?;
+    let window =
+        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("share.html".into()))
+            .initialization_script(format!(
+                "window.astralopsIntegrated=true;window.astralopsCreate={};",
+                serde_json::json!(auto.map(|(mode, _, _)| mode))
+            ))
+            .title("AstralOps · Папка этого ПК")
+            .inner_size(680., 720.)
+            .build()
+            .map_err(err)?;
+    if auto.is_some() {
+        let app = app.clone();
+        let id = id.to_owned();
+        window.on_window_event(move|event|{if matches!(event,tauri::WindowEvent::Destroyed){
+            if let Some(main)=app.get_webview_window("main"){let _=main.eval(format!("window.dispatchEvent(new CustomEvent('astralops:create-cancelled',{{detail:{}}}))",json!(id)));}
+        }});
+    }
     Ok(())
 }
 fn local(win: &tauri::WebviewWindow) -> Result<()> {
@@ -266,7 +291,7 @@ fn start(
     )
     .map_err(err)?;
     fs::write(kit.root.join("authorized_keys"), &kit.public).map_err(err)?;
-    let config = json!({
+    let mut config = json!({
        "services":{"workspace":{"build":"./image","read_only":true,"security_opt":["no-new-privileges:true"],"pids_limit":256,"cpus":cpu,"mem_limit":format!("{ram}m"),
            "tmpfs":["/tmp:mode=1777","/run/sshd:mode=0755"],"networks":["workspace"],
            "volumes":[{"type":"bind","source":source.replace('$',"$$"),"target":"/workspace","bind":{"create_host_path":false}},
@@ -275,6 +300,10 @@ fn start(
             "command":["TCP-LISTEN:2222,reuseaddr,fork","TCP:workspace:2222"],"ports":[format!("{address}:{port}:2222")],"networks":["default","workspace"]}},
         "networks":{"workspace":{"internal":true}},"volumes":{"home":{},"hostkeys":{}}
     });
+    let automatic_folder = kit.download.join("automatic.json").exists();
+    if automatic_folder {
+        automatic::folder_gateway(kit, &mut config)?;
+    }
     write_json(&kit.root.join("compose.json"), &config)?;
     let mut settings =
         json!({"folder":folder,"address":address.to_string(),"port":port,"cpu":cpu,"ram":ram});
@@ -293,7 +322,13 @@ fn start(
             return Err("Не удалось получить ключ запущенного контейнера".into());
         }
         let connection = json!({"device":kit.id,"endpoint":format!("agent@{address}"),"port":port.to_string(),"hostKey":key});
-        write_json(&kit.download.join("connection.json"), &connection)?;
+        if automatic_folder {
+            let transport = kit.docker(&["exec", "-T", "gateway", "cat", "/link/id.pub"])?;
+            let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("Папка");
+            automatic::finish(kit, name, &key, &transport)?;
+        } else {
+            write_json(&kit.download.join("connection.json"), &connection)?;
+        }
         settings["hostKey"] = json!(key);
         write_json(&kit.root.join("owner.json"), &settings)
     })();
@@ -319,6 +354,55 @@ async fn offer(
     })
     .await
     .map_err(err)?
+}
+#[tauri::command]
+async fn create_selected(win: tauri::WebviewWindow) -> Result<Value> {
+    local(&win)?;
+    let kit = window_kit(&win)?;
+    let mode = automatic::data(&kit)?;
+    if mode["mode"] == "vm" {
+        return tauri::async_runtime::spawn_blocking(move || automatic::vm(&kit))
+            .await
+            .map_err(err)?;
+    }
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title("Выберите папку проекта")
+        .pick_folder()
+        .await
+    else {
+        return Ok(json!({"cancelled":true}));
+    };
+    let path = folder.path().to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        start(&kit, path, Ipv4Addr::LOCALHOST, 2222, 1, 512)
+    })
+    .await
+    .map_err(err)?
+}
+#[tauri::command]
+async fn restart_managed(win: tauri::WebviewWindow) -> Result<Value> {
+    local(&win)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let kit = window_kit(&win)?;
+        let mode = automatic::data(&kit)?;
+        if mode["mode"] == "vm" {
+            return automatic::vm(&kit);
+        }
+        let _guard = kit.lock()?;
+        kit.docker(&["up", "-d", "--no-build"])?;
+        kit.status()
+    })
+    .await
+    .map_err(err)?
+}
+#[tauri::command]
+async fn cancel_create(win: tauri::WebviewWindow) -> Result<()> {
+    local(&win)?;
+    if let Some(main) = win.app_handle().get_webview_window("main") {
+        main.eval("window.dispatchEvent(new Event('astralops:create-cancelled'))")
+            .map_err(err)?;
+    }
+    win.close().map_err(err)
 }
 #[tauri::command]
 async fn return_connection(win: tauri::WebviewWindow) -> Result<()> {
@@ -353,6 +437,9 @@ async fn revoke(win: tauri::WebviewWindow) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || {
         let kit = window_kit(&win)?;
         let _guard = kit.lock()?;
+        if kit.download.join("automatic.json").exists() && automatic::data(&kit)?["mode"] == "vm" {
+            return automatic::stop_vm(&kit);
+        }
         kit.docker(&["down"])?;
         kit.status()
     })
@@ -365,7 +452,10 @@ pub fn configure(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         pick_folder,
         offer,
         revoke,
-        return_connection
+        return_connection,
+        create_selected,
+        restart_managed,
+        cancel_create
     ])
 }
 #[cfg(test)]
