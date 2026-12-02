@@ -25,6 +25,9 @@ fn label(kit: &Kit, mode: &str) -> String {
 
 pub(super) fn choices(grant: &Kit) -> Result<Vec<Value>> {
     let mode = automatic::data(grant)?["mode"].clone();
+    let Ok(origin) = fs::read_to_string(grant.download.join("origin")) else {
+        return Ok(Vec::new());
+    };
     let mut list = Vec::new();
     for dir in fs::read_dir(
         grant
@@ -37,6 +40,7 @@ pub(super) fn choices(grant: &Kit) -> Result<Vec<Value>> {
     {
         let path = dir.path();
         if path == grant.download
+            || !fs::read_to_string(path.join("origin")).is_ok_and(|value| value.trim() == origin.trim())
             || path.join("resource-id").exists()
             || !path.join("connection.json").is_file()
         {

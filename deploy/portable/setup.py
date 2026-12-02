@@ -76,23 +76,6 @@ def remember(ip):
     tmp.replace(target)
 
 
-def saved_servers():
-    ips = set()
-    for flag in (BASE / "servers").glob("*/paired"):
-        try: ips.add(str(ipaddress.IPv4Address(flag.parent.name)))
-        except ValueError: pass
-    previous = BASE / "selected-server.txt"
-    if previous.is_file():
-        match = re.fullmatch(r"https://([0-9.]+):9443", previous.read_text().strip())
-        if match:
-            old = str(ipaddress.IPv4Address(match[1]))
-            folder = BASE / "servers" / old
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / "paired").touch()
-            ips.add(old)
-    return sorted(ips, key=ipaddress.IPv4Address)
-
-
 def install(ip, username, password, ask, status):
     ip = str(ipaddress.IPv4Address(ip))
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,31}", username) or not password:
@@ -249,20 +232,6 @@ def main():
     root.title("AstralOps · Подключение VPS")
     panel = ttk.Frame(root, padding=24)
     panel.pack(fill="both", expand=True)
-    saved = saved_servers()
-    profile_buttons=[]
-    if saved:
-        ttk.Label(panel,text="Мои VPS",font=("Segoe UI",16)).pack(anchor="w")
-        def select(ip):
-            nonlocal finished
-            remember(ip)
-            finished=True
-            root.destroy()
-        for ip in saved:
-            saved_button=ttk.Button(panel,text="Открыть "+ip,command=lambda value=ip:select(value))
-            saved_button.pack(fill="x",pady=2)
-            profile_buttons.append(saved_button)
-        ttk.Separator(panel).pack(fill="x",pady=10)
     ttk.Label(panel,text="Подключить Linux VPS",font=("Segoe UI",16)).pack(anchor="w")
     ttk.Label(panel,text="Для новой установки нужна Ubuntu 24.04 или новее, x86-64 и учётная запись с правами root или sudo. Для готовой панели достаточно доступа по SSH.",wraplength=390).pack(anchor="w",pady=8)
     msg=tk.StringVar()
@@ -308,7 +277,7 @@ def main():
             root.after(0,bar.stop)
             root.after(0,bar.pack_forget)
             root.after(0,msg.set,text)
-            root.after(0,lambda:[b.config(state="normal") for b in [button,*profile_buttons]])
+            root.after(0,lambda:button.config(state="normal"))
         else:
             finished=True
             root.after(0,root.destroy)
@@ -317,7 +286,7 @@ def main():
         args=[field.get() for field in fields]
         bar.pack(fill="x",pady=5)
         fields[2].delete(0,"end")
-        for b in [button,*profile_buttons]: b.config(state="disabled")
+        button.config(state="disabled")
         threading.Thread(target=worker,args=(args,),daemon=True).start()
     button=ttk.Button(panel,text="Подключить и настроить",command=submit)
     button.pack(fill="x",pady=6)

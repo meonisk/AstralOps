@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { LockKeyhole, TerminalSquare } from "lucide-react";
+import { History, LockKeyhole, Search, TerminalSquare } from "lucide-react";
 import type {
   PrivateCLI,
   WorkbenchState,
@@ -192,6 +192,25 @@ function Console() {
     setError("");
     setAdding(false);
   }
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        search.current?.focus();
+      }
+    }
+    function ownerError(event: Event) {
+      setError(String((event as CustomEvent).detail));
+    }
+    window.addEventListener("keydown", focusSearch);
+    window.addEventListener("astralops:folder-error", ownerError);
+    return () => {
+      window.removeEventListener("keydown", focusSearch);
+      window.removeEventListener("astralops:folder-error", ownerError);
+    };
+  }, []);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -222,6 +241,7 @@ function Console() {
   const projects = Object.values(state?.workspaces || {}).filter(
     (ws) => ws.target === "ssh",
   );
+  const visibleProjects = projects.filter(ws => ws.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const project =
     projects.find((ws) => ws.id === chosen) ||
     projects.find((ws) => ws.name === "Первый проект") ||
@@ -304,6 +324,19 @@ function Console() {
       setBusy(false);
     }
   }
+  async function showChanges(id: string) {
+    setError("");
+    setBusy(true);
+    try {
+      const info = await request<{ device?: string }>("/manage/" + encodeURIComponent(id));
+      if (!info.device || !/^pc-[0-9a-f]{24}$/.test(info.device)) throw Error("Нет подключения к папке проекта.");
+      location.assign("/desktop/folder?id=" + encodeURIComponent(info.device));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   const Form = hosted ? Connect : ProjectForm;
   return (
     <main className="vps-console">
@@ -333,8 +366,14 @@ function Console() {
                   + Создать
                 </button>
               </div>
+              <label className="project-search">
+                <Search size={16} aria-hidden="true" />
+                <input ref={search} type="search" aria-label="Найти проект" placeholder="Найти проект" value={query} onChange={e => setQuery(e.target.value)} />
+                <kbd>Ctrl K</kbd>
+              </label>
               <nav aria-label="Проекты">
-                {projects.map((ws) => {
+                {state && visibleProjects.length === 0 && <small>{projects.length ? "По вашему запросу проектов нет" : "Проектов пока нет"}</small>}
+                {visibleProjects.map((ws) => {
                   const count = Object.values(
                     state?.terminal_tabs || {},
                   ).filter(
@@ -379,8 +418,11 @@ function Console() {
             <article className="project-main">
               {project && !adding && (
                 <div className="project-title">
-                  <small>{source(project)}</small>
-                  <h1>{project.name}</h1>
+                  <div><h1>{project.name}</h1><small>Окружение · {source(project)}</small></div>
+                  {hosted && (window as Window & { astralopsDesktop?: boolean }).astralopsDesktop &&
+                    (project as Workspace & { resource_mode?: string }).resource_mode === "folder" && (
+                      <button disabled={busy} onClick={() => void showChanges(project.id)}><History size={16} />Изменения файлов</button>
+                    )}
                 </div>
               )}
               {adding && (

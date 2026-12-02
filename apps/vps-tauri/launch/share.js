@@ -145,16 +145,16 @@ if (window.astralopsCreate) {
     $("status").textContent = "";
     document.querySelector("h1").textContent = vm ? "Выберите Ubuntu" : "Выберите рабочую папку";
     document.querySelector("main>p").textContent =
-      "Можно предоставить этому VPS уже существующее окружение. Оба VPS получат доступ к одним и тем же файлам и процессам.";
+      "Выберите окружение для проекта. Проекты в одном окружении используют общие файлы и процессы.";
     const box = document.createElement("section");
     $("status").before(box);
     for (const resource of choices) {
       const button = document.createElement("button");
-      button.textContent = resource.origin ? resource.label + " · " + new URL(resource.origin).host : resource.label;
+      button.textContent = resource.label;
       button.type = "button";
       button.onclick = async () => {
         for (const b of box.querySelectorAll("button")) b.disabled = true;
-        $("status").textContent = "Подключаем этот VPS к выбранному окружению…";
+        $("status").textContent = "Подключаем окружение к проекту…";
         try {
           await invoke("share_existing", {id: resource.id});
           await invoke("return_connection");
