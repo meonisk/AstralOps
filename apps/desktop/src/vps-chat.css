@@ -18,6 +18,28 @@
 .vps-console .task-terminal-action { display:inline-flex; align-items:center; gap:7px; color:var(--ink); }
 .chat-answer>.thread-notice { display:block; padding:6px 0; }
 .conversation-bar>.thread-notice { padding:0 6px; white-space:nowrap; }
+.agent-settings { margin:2px 0 4px; padding:0 10px 0; color:var(--ink); }
+.agent-settings summary,.chat-operations summary { cursor:pointer; font-size:12px; }
+.agent-settings summary { display:flex; align-items:center; gap:7px; padding:5px 0; width:fit-content; max-width:100%; }
+.agent-settings summary::-webkit-details-marker { display:none; }
+.agent-settings summary>svg { flex-shrink:0; }
+.agent-settings[open] summary>svg:last-child { transform:rotate(180deg); }
+.agent-setting-value { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.agent-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:8px; }
+.vps-console .agent-fields label { display:grid; gap:4px; min-width:0; font-size:12px; }
+.agent-fields select { width:100%; min-width:0; }
+.agent-settings>small { display:block; font-size:12px; color:var(--muted); margin:6px 0; }
+.chat-operations { margin:8px 0; color:var(--muted); }
+.chat-operations ul { padding:0; margin:4px 0; list-style:none; }
+.chat-operations li { display:flex; align-items:baseline; gap:10px; justify-content:space-between; border-bottom:1px solid var(--line); padding:5px 0; font-size:12px; }
+.chat-operations code { overflow-wrap:anywhere; color:var(--ink); }
+.chat-progress-note { color:var(--muted); font-size:13px; white-space:pre-wrap; }
+.chat-table-scroll { max-width:100%; overflow:auto; margin:12px 0; }
+.chat-markdown table { border-collapse:collapse; width:100%; font-size:13px; }
+.chat-markdown th,.chat-markdown td { padding:7px 10px; border-bottom:1px solid var(--line); text-align:start; vertical-align:top; }
+.chat-markdown th { background:var(--rail); }
+.chat-markdown a,.vps-console .chat-markdown .chat-file-link { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+.vps-console .chat-markdown .chat-file-link { display:inline; min-height:0; padding:0; border:0; background:none; font:inherit; }
 .chat-interaction fieldset { border:0; margin:8px 0; padding:0; }
 .chat-interaction legend { font-weight:600; }
 .vps-console .chat-interaction label { display:flex; align-items:flex-start; gap:7px; margin:6px 0; color:var(--ink); }

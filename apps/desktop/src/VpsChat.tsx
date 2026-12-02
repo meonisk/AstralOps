@@ -2,18 +2,21 @@ import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, ChevronDown, FileDiff, LoaderCircle, MessageSquare, TerminalSquare } from "lucide-react";
 import type { PrivateCLI } from "@astralops/protocol";
 import { request } from "./VpsProjects";
+import { AgentSettings, defaultPrefs, type AgentPrefs, type AgentCatalog } from "./VpsAgentSettings";
 import { FilePatch } from "./VpsHistory";
 
 export const clientNames: Record<PrivateCLI,string> = { codex:"Codex", claude:"Claude Code", agy:"Antigravity" };
 export type ChangedFile = { path:string; revision:number };
 type Question={id:string;title:string;options:{label:string;value:string;description:string}[];multi:boolean;free:boolean;secret:boolean};
 type Interaction={terminalOnly?:boolean;ticket:string;title:string;questions:Question[];detail:string};
+type Operation={name:string;state:"running"|"done"|"failed";ms?:number;exit?:number;lines?:number};
 type Turn = { id:number; stamp:string; prompt:string; answer:string; status:"running"|"done"|"failed";interaction?:Interaction;
-  replies?:{title?:string;stamp:string;channel:"terminal"|"chat";skipped:boolean}[]; code:string; files:ChangedFile[]; more_files:boolean };
+  activity?:Operation[]; duration_ms?:number;effective_model?:string;progress?:string; settings?:Partial<AgentPrefs>; replies?:{title?:string;stamp:string;channel:"terminal"|"chat";skipped:boolean}[]; code:string; files:ChangedFile[]; more_files:boolean };
 type Page = { items:Turn[]; more:boolean };
 type Draft = {text:string; key:string};
 const emptyDraft = ():Draft => ({text:"", key:crypto.randomUUID()});
-const Markdown = lazy(()=>import("react-markdown"));
+const Markdown = lazy(()=>import("./VpsMarkdown"));
+const elapsed=(ms:number)=>ms<1000?"< 1 с":Math.round(ms/1000)+" с";
 function loadDraft(key:string):Draft {
   try { const v=JSON.parse(sessionStorage.getItem(key) || "null");
     if (typeof v?.text === "string" && typeof v?.key === "string") return v;
@@ -61,18 +64,23 @@ function InteractionForm({card,base}:{card:Interaction;base:string}){
       <button type="button" disabled={sent} onClick={()=>void reply(true)}>Пропустить</button></div>{error && <p role="alert">{error}</p>}
   </form>;
 }
-const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base}:{openTask:(turn:number)=>void;turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
+const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base,root,openFile}:{root:string;openFile:(p:string)=>void;openTask:(turn:number)=>void;turn:Turn;id:string;name:string;terminal:()=>void;base:string}) {
   const [all,setAll]=useState(false);
   const time=new Date(turn.stamp);
   return <article className="chat-exchange">
     <div className="chat-question"><span className="chat-byline">Вы <time dateTime={turn.stamp} title={time.toLocaleString("ru")}>{time.toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"})}</time></span>
       <p>{turn.prompt}</p></div>
     <div className="chat-answer" data-state={turn.status}><div className="chat-byline"><span className="agent-glyph"><MessageSquare size={13}/></span>{name}
+      {(turn.effective_model || turn.settings?.model) && <small>{turn.effective_model || turn.settings?.model}</small>}{turn.status!=="running" && turn.duration_ms!=null && <small>· {elapsed(turn.duration_ms)}</small>}
       {turn.status==="done" && <Check size={13} aria-label="Задача завершена"/>}</div>
+      {!!turn.activity?.length && <details className="chat-operations"><summary>Действия агента · {turn.activity.length}</summary><ul>{turn.activity.map((op,i)=><li key={i}>
+        <code>{op.name}</code><span>{op.state==="failed"?"Ошибка":op.state==="running"?(turn.status==="running"?"Выполняется":"Без результата"):"Готово"}{op.exit!=null && " · код "+op.exit}{op.ms!=null && " · "+elapsed(op.ms)}{op.lines!=null && " · строк в выводе: "+op.lines}</span>
+      </li>)}</ul></details>}
+      {turn.progress && <p className="chat-progress-note">{turn.progress}</p>}
       {turn.status==="running" ? turn.interaction?<div className="task-request">{turn.interaction.terminalOnly?<div className="chat-interaction"><strong>{turn.interaction.title}</strong><span>Агент ждёт ответа в терминале этой задачи.</span></div>:<InteractionForm key={turn.interaction.ticket} base={base} card={turn.interaction}/>}<button className="task-terminal-action" onClick={()=>openTask(turn.id)}><TerminalSquare size={15}/> Ответить в терминале задачи</button></div>:<div role="status" className="chat-working"><LoaderCircle size={14}/> Выполняет задачу…</div> :
         turn.status==="failed" ? <p role="alert">{turn.answer}</p> :
         <div className="chat-markdown"><Suspense fallback={<p>{turn.answer}</p>}>
-          <Markdown skipHtml allowedElements={["p","strong","em","ul","ol","li","pre","code","blockquote","h1","h2","h3","h4","br","hr"]} unwrapDisallowed>{turn.answer}</Markdown>
+          <Markdown text={turn.answer} root={root} openFile={openFile}/>
         </Suspense></div>}
       {turn.replies?.map((reply,index)=><small key={index} className="thread-notice">{reply.title && <strong>{reply.title} · </strong>}{reply.skipped?"Запрос пропущен":"Ответ передан"} {reply.channel==="terminal"?"в терминале задачи":"в чате"}</small>)}
       {turn.code==="login_required" && <button className="chat-login" onClick={terminal}><TerminalSquare size={14}/> Открыть терминал для входа</button>}
@@ -84,12 +92,17 @@ const Exchange = memo(function Exchange({turn,id,name,terminal,openTask,base}:{o
   </article>;
 });
 
-export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openTask,changed}:{
+export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openTask,changed,root,openFile,catalog,initialPrefs,saved}:{
+  saved:(prefs:AgentPrefs)=>void;
+  root:string;openFile:(path:string)=>void;catalog:AgentCatalog;initialPrefs?:Partial<AgentPrefs>;
   id:string;client:PrivateCLI;thread:string;revision:number;inTerminal:boolean;terminal:()=>void;openTask:(turn:number)=>void;
   changed:(files:ChangedFile[])=>void;
 }) {
   const base=`/manage/${id}/chat/${client}/${thread}`;
   const draftKey="astralops.draft."+id+"."+client+"."+thread;
+  const [editedPrefs,setEditedPrefs]=useState<AgentPrefs>();
+  const [saving,setSaving]=useState(false);
+  const prefs=editedPrefs||{...defaultPrefs,...initialPrefs};
   const [draft,setDraft]=useState(()=>loadDraft(draftKey));
   const [turns,setTurns]=useState<Turn[]>([]);
   const [more,setMore]=useState(false);
@@ -161,11 +174,18 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
     }catch(e){if(alive.current)setReadError(String(e));}
     finally{if(alive.current)setOlder(false);}
   }
+  async function savePrefs(next:AgentPrefs){
+    if(saving)return;
+    setSaving(true);setEditedPrefs(next);setSendError("");
+    try{const result=await request<{settings:AgentPrefs}>(base+"/settings","POST",next);if(alive.current)saved(result.settings);}
+    catch(e){if(alive.current)setSendError(String(e));}
+    finally{if(alive.current){setEditedPrefs(undefined);setSaving(false);}}
+  }
   async function submit(){
-    if(!ready || inTerminal || pending.current || running || !draft.text.trim()) return;
+    if(!ready || saving || inTerminal || pending.current || running || !draft.text.trim()) return;
     pending.current=true;setSending(true);setSendError("");
     try{
-      await request(base,"POST",{request:draft.key,prompt:draft.text.trim()});
+      await request(base,"POST",{request:draft.key,prompt:draft.text.trim(),settings:prefs});
       if(!alive.current) return;
       setDraft(emptyDraft());atBottom.current=true;
       setReady(false);setRefresh(r=>r+1);
@@ -176,7 +196,7 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
     <div className="chat-scroll" ref={scroll} onScroll={e=>{const el=e.currentTarget;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;}}>
       <div className="chat-column">
         {more && <button className="chat-older" disabled={older} onClick={()=>void loadOlder()}>Предыдущие сообщения</button>}
-        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} terminal={terminal} openTask={openTask} base={base}/>)}
+        {turns.map(turn=><Exchange key={turn.id} turn={turn} id={id} name={name} root={root} openFile={openFile} terminal={terminal} openTask={openTask} base={base}/>)}
         {!turns.length && <div className="chat-empty"><span className="empty-glyph"><MessageSquare size={22}/></span>
           <h2>{ready?"Что сделаем в проекте?":readError?"Чат недоступен":"Загружаем переписку…"}</h2>
           {ready && <p>Поставьте задачу агенту. Его правки появятся в дереве файлов.</p>}</div>}
@@ -188,10 +208,11 @@ export function ProjectChat({id,client,thread,revision,inTerminal,terminal,openT
         maxLength={8000} disabled={sending} rows={2}
         onChange={e=>setDraft({text:e.target.value,key:crypto.randomUUID()})}
         onKeyDown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void submit();}}}/>
+      <AgentSettings client={client} value={prefs} catalog={catalog} change={next=>void savePrefs(next)} disabled={saving || sending || !!running}/>
       <div className="composer-bar">{awaiting?<button type="button" className="jump-question" onClick={()=>{const card=scroll.current?.querySelector<HTMLFormElement>(".chat-interaction");card?.scrollIntoView({block:"center"});card?.querySelector<HTMLElement>("input,button")?.focus({preventScroll:true});}}>К вопросу агента ↑</button>:
         <span>{inTerminal?"Завершите связанный терминал, чтобы писать в чате":name}</span>}
         <small title="Enter отправляет сообщение, Shift+Enter добавляет строку">Shift+Enter · новая строка</small>
-        <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || inTerminal || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
+        <button className="chat-send" aria-label="Отправить задачу" title="Отправить задачу · Enter" disabled={!ready || saving || inTerminal || sending || running || !draft.text.trim()}><ArrowUp size={18}/></button>
       </div>
     </form>
   </section>;

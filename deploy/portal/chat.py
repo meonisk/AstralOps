@@ -76,7 +76,7 @@ class Busy(ValueError):
     pass
 
 
-def reserve(ws, client, key, prompt, thread=None):
+def reserve(ws, client, key, prompt, thread=None, settings=None):
     with closing(db()) as cx, cx:
         cx.execute("BEGIN IMMEDIATE")
         thread=thread or threads.default(cx,ws,client)
@@ -95,8 +95,10 @@ def reserve(ws, client, key, prompt, thread=None):
         if cx.execute("SELECT count(*) FROM turns WHERE status='running'").fetchone()[0] >= 3:
             raise Busy("Все три исполнителя заняты. Повторите отправку после завершения одной из задач.")
         run = uuid.uuid4().hex
-        row = cx.execute("INSERT INTO turns(workspace,client,request,run,prompt,thread) VALUES(?,?,?,?,?,?)",
-                         (ws,client,key,run,prompt,thread))
+        prefs=json.dumps(threads.preferences(ws,client,selected,settings),sort_keys=True)
+        row = cx.execute("INSERT INTO turns(workspace,client,request,run,prompt,thread,settings) VALUES(?,?,?,?,?,?,?)",
+                         (ws,client,key,run,prompt,thread,prefs))
+        cx.execute("UPDATE threads SET settings=? WHERE id=?",(prefs,thread))
         title=prompt.splitlines()[0][:80] if selected["title"]=="Новый чат" else selected["title"]
         cx.execute("UPDATE threads SET title=?,last_used=? WHERE id=?",(title,threads.now(),thread))
         return row.lastrowid, run
@@ -106,7 +108,7 @@ def history(ws, client, after, before, thread=None):
     with closing(db()) as cx,cx:
         thread=thread or threads.default(cx,ws,client)
         threads.owned(cx,ws,client,thread)
-        rows = cx.execute("""SELECT id,run,stamp,prompt,status,answer,code FROM turns
+        rows = cx.execute("""SELECT id,run,stamp,prompt,status,answer,code,settings,activity,duration_ms,effective_model,progress FROM turns
             WHERE thread=? AND id>? AND (?=0 OR id<?)
             ORDER BY id DESC LIMIT ?""", (thread,after,before,before,PAGE+1)).fetchall()
         receipts={}
@@ -127,7 +129,7 @@ def history(ws, client, after, before, thread=None):
                     card={"ticket":card["ticket"],"title":card["title"],"terminalOnly":True}
                 replies=receipts.get(row["run"],[])
                 items.append({**{k:row[k] for k in row.keys() if k != "run"},
-                              "replies":replies,
+                              "settings":json.loads(row["settings"]),"activity":json.loads(row["activity"]),"replies":replies,
                               "interaction":card,
                               "files":[dict(f) for f in files[:200]], "more_files":len(files)>200})
     return {"items":items, "more":len(rows)>PAGE}
@@ -158,7 +160,7 @@ def instructions(ws, client, row):
 
 def finish(run, status, code, message):
     with closing(db()) as cx, cx:
-        cx.execute("UPDATE turns SET status=?,code=?,answer=? WHERE run=? AND status='running'",
+        cx.execute("UPDATE turns SET duration_ms=coalesce(duration_ms,max(0,round((julianday('now')-julianday(stamp))*86400000))), status=?,code=?,answer=? WHERE run=? AND status='running'",
                    (status,code,message,run))
 
 
@@ -198,23 +200,39 @@ async def execute(ws, client, row, run):
             return
         prompt = await asyncio.to_thread(instructions,ws,client,row)
         with closing(db()) as cx,cx:
-            ident=cx.execute("SELECT thread FROM turns WHERE id=?",(row,)).fetchone()[0]
+            turn=cx.execute("SELECT thread,settings FROM turns WHERE id=?",(row,)).fetchone()
+            ident=turn["thread"]
+            prefs=json.loads(turn["settings"])
+            if client=="codex" and prefs:
+                model=next((m for m in threads.catalog(ws,client)["models"] if (m["id"]==prefs["model"] if prefs["model"] else m["isDefault"])),None)
+                if model:
+                    prefs["model"]=model["id"]
+                    prefs["effort"]=prefs["effort"] or model.get("defaultEffort","")
             old=threads.owned(cx,ws,client,ident)["native"]
             cx.execute("UPDATE turns SET wire_digest=? WHERE id=?",(hashlib.sha256(prompt).hexdigest(),row))
         env=dict(native_env("turn",run),ASTRALOPS_CHAT_RUN=run)
         proc = await asyncio.create_subprocess_exec("bash",str(projects.INSTALL/"run.sh"),client,ws,old or "",
             env=env,start_new_session=True,limit=1024*1024,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
         async def exchange():
-            proc.stdin.write(json.dumps({"prompt":prompt.decode()}).encode()+b"\n")
+            proc.stdin.write(json.dumps({"prompt":prompt.decode(),"settings":prefs}).encode()+b"\n")
             await proc.stdin.drain()
             payload={}
             async for line in proc.stdout:
                 data=json.loads(line)
+                if isinstance(data.get("progress"),str):
+                    with closing(db()) as cx,cx:cx.execute("UPDATE turns SET progress=? WHERE run=?",(data["progress"][:4096],run))
+                    continue
+                if "activity" in data:
+                    with closing(db()) as cx,cx:cx.execute("UPDATE turns SET activity=? WHERE run=?",(json.dumps(data["activity"][-64:],ensure_ascii=False),run))
+                    continue
+                if data.get("catalog"):threads.remember_catalog(ws,client,data["catalog"])
                 if data.get("binding"):
                     binding=data["binding"]
                     if not threads.UUID.fullmatch(binding) or old and binding!=old:raise ValueError("CLI session mismatch")
                     with closing(db()) as cx,cx:
                         cx.execute("UPDATE threads SET native=? WHERE id=? AND native IS NULL",(binding,ident))
+                        if isinstance(data.get("model"),str) and threads.OPTION.fullmatch(data["model"]):
+                            cx.execute("UPDATE turns SET effective_model=? WHERE run=?",(data["model"],run))
                 if "ask" in data:
                     card=data["ask"]
                     if not threads.UUID.fullmatch(card["ticket"]) or not (card["questions"] or card.get("form")) or len(line)>180000:
@@ -245,6 +263,7 @@ async def execute(ws, client, row, run):
             if old and payload["binding"]!=old:raise ValueError("CLI session mismatch")
             with closing(db()) as cx,cx:
                 cx.execute("UPDATE threads SET native=? WHERE id=?",(payload["binding"],ident))
+                if isinstance(payload.get("durationMs"),int):cx.execute("UPDATE turns SET duration_ms=? WHERE run=?",(payload["durationMs"],run))
             status,code,answer = "done","",payload["answer"]
         elif payload.get("error")=="login_required" or any(term in err.lower() for term in
                  ("authentication required","unauthorized","401","not logged in","/login","please sign in","missing bearer","authentication failed","sign in with","not authenticated")):
@@ -276,9 +295,9 @@ async def execute(ws, client, row, run):
             await asyncio.to_thread(finish,run,status,code,answer)
 
 
-async def start(ws, client, key, prompt, thread=None):
+async def start(ws, client, key, prompt, thread=None, settings=None):
     # Reserve and dispatch together, even if the submitting browser disconnects.
-    row, run = reserve(ws,client,key,prompt,thread)
+    row, run = reserve(ws,client,key,prompt,thread,settings)
     if run:
         task = asyncio.create_task(execute(ws,client,row,run))
         jobs.add(task)

@@ -41,6 +41,7 @@ async def fetch(ws,client,ident=""):
                 if ident:
                     await asyncio.to_thread(threads.import_turns,ws,client,ident,target["native"],data["turns"])
                 else:
+                    threads.remember_catalog(ws,client,data.get("catalog"))
                     if client=="codex":
                         value=data.get("accountStatus","unknown")
                         account_status[ws]=value if value in ("chatgpt","api_key","signed_in","signed_out") else "unknown"

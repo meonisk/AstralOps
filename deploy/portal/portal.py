@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import closing
 from urllib.error import URLError, HTTPError
 import subprocess
@@ -200,7 +201,7 @@ async def conversation(r):
         if r.content_length is None or r.content_length > 65536:
             raise ValueError("Сообщение слишком большое")
         data = await r.json()
-        if (not isinstance(data,dict) or set(data) != {"request","prompt"}
+        if (not isinstance(data,dict) or set(data) not in ({"request","prompt"},{"request","prompt","settings"}) or ("settings" in data and not isinstance(data["settings"],dict))
             or not isinstance(data["request"],str) or not re.fullmatch(r"[0-9a-f-]{36}",data["request"])
             or not isinstance(data["prompt"],str) or not 1 <= len(data["prompt"].strip()) <= 8000):
             raise ValueError("Введите задачу длиной до 8000 символов")
@@ -208,7 +209,7 @@ async def conversation(r):
             async with resume_locks.setdefault(ws["id"],asyncio.Lock()):
                 tabs=(await snapshot()).get("terminal_tabs") or {}
                 threads.reconcile(ws["id"],tabs)
-                row = await chat.start(ws["id"],client,data["request"],data["prompt"].strip(),ident)
+                row = await chat.start(ws["id"],client,data["request"],data["prompt"].strip(),ident,data.get("settings"))
         except chat.Busy as exc:
             return web.json_response({"code":"chat_busy","message":str(exc)},status=409)
         return web.json_response({"id":row},status=202)
@@ -239,13 +240,20 @@ async def chat_list(r):
         item["waiting"]=item["id"] in awaiting
         if ((state.get("terminal_tabs") or {}).get(item["terminal"]) or {}).get("status")!="open":
             item["terminal"]=None
-    return web.json_response({"items":items,"notice":notice,"account":chat_sync.account_status.get(wid,"unknown") if client=="codex" else None})
+    return web.json_response({"items":items,"notice":notice,"catalog":threads.catalog(wid,client),"account":chat_sync.account_status.get(wid,"unknown") if client=="codex" else None})
 
 
 async def chat_action(r):
     ws,_=await workspace(r)
     wid,client,ident,action=ws["id"],r.match_info["client"],r.match_info["thread"],r.match_info["action"]
     threads.get(wid,client,ident)
+    if action=="settings":
+        data=await fields(r,"model","mode","effort")
+        with closing(chat.db()) as cx,cx:
+            cx.execute("BEGIN IMMEDIATE")
+            prefs=threads.preferences(wid,client,threads.owned(cx,wid,client,ident),data)
+            cx.execute("UPDATE threads SET settings=? WHERE id=?",(json.dumps(prefs,sort_keys=True),ident))
+        return web.json_response({"settings":prefs})
     if action=="sync":
         return web.json_response({"notice":await chat_sync.fetch(wid,client,ident)})
     if action=="reply":
@@ -420,7 +428,7 @@ for method, path, handler in [
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat-list/{client:codex|claude|agy}/sync", chat_list),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}", conversation),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}", conversation),
-    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}/{action:sync|reply|terminal|live-terminal|rename}", chat_action),
+    ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}/{thread:[a-f0-9]{32}}/{action:sync|reply|terminal|live-terminal|rename|settings}", chat_action),
     ("POST", "/manage/{ws:ws_[0-9a-f]+}/chat/{client:codex|claude|agy}", conversation),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}/changes/{entry:[1-9][0-9]{0,17}}", history),
     ("GET", "/manage/{ws:ws_[0-9a-f]+}", manage),

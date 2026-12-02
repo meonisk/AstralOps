@@ -4,14 +4,18 @@ import type { PrivateCLI } from "@astralops/protocol";
 import { ProjectChat,clientNames,type ChangedFile } from "./VpsChat";
 import { request } from "./VpsProjects";
 
-type Thread={id:string;title:string;linked:boolean;last_used:string;terminal?:string;running:boolean;waiting?:boolean;live?:boolean};
-type Catalog={items:Thread[];notice:string;account?:string};
+import { emptyCatalog,type AgentCatalog,type AgentPrefs } from "./VpsAgentSettings";
 
-export function Conversations({id,client,selectClient,terminal,changed}:{
+type Thread={settings?:Partial<AgentPrefs>;id:string;title:string;linked:boolean;last_used:string;terminal?:string;running:boolean;waiting?:boolean;live?:boolean};
+type Catalog={items:Thread[];notice:string;account?:string;catalog?:AgentCatalog};
+
+export function Conversations({id,client,selectClient,terminal,changed,root,openFile}:{
+  root:string;openFile:(p:string)=>void;
   id:string;client:PrivateCLI;selectClient:(c:PrivateCLI)=>void;terminal:(thread?:string,turn?:number)=>Promise<void>;
   changed:(files:ChangedFile[])=>void;
 }){
   const base="/manage/"+id+"/chat-list/"+client, key="astralops.conversation."+id+"."+client;
+  const [catalog,setCatalog]=useState<AgentCatalog>(emptyCatalog);
   const [items,setItems]=useState<Thread[]>([]);
   const [selected,setSelected]=useState(()=>{try{return localStorage.getItem(key)||"";}catch{return "";}});
   const [busy,setBusy]=useState(false),[syncing,setSyncing]=useState(false);
@@ -26,7 +30,7 @@ export function Conversations({id,client,selectClient,terminal,changed}:{
   const refresh=useCallback(async()=>{
     const n=++indexGen.current;
     const value=await request<Catalog>(base);
-    if(active.current && n===indexGen.current){setItems(value.items);setAccount(value.account || "unknown");}
+    if(active.current && n===indexGen.current){setItems(value.items);setCatalog(value.catalog||emptyCatalog);setAccount(value.account || "unknown");}
   },[base]);
   useEffect(()=>{
     active.current=true;
@@ -96,7 +100,7 @@ export function Conversations({id,client,selectClient,terminal,changed}:{
     </form>}
     {error && <p role="alert">{error}</p>}
     {notice && <small className="thread-notice" role="status">{notice}</small>}
-    {current && <ProjectChat key={current.id} id={id} client={client} thread={current.id} revision={revision}
+    {current && <ProjectChat key={current.id} id={id} client={client} thread={current.id} revision={revision} initialPrefs={current.settings} catalog={catalog} saved={prefs=>{++indexGen.current;setItems(list=>list.map(t=>t.id===current.id?{...t,settings:prefs}:t));}} root={root} openFile={openFile}
       inTerminal={!!current.terminal && !current.live} openTask={turn=>void terminal(current.id,turn)} terminal={()=>void terminal()} changed={changed}/>}
   </section>;
 }

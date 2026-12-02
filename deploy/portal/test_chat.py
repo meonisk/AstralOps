@@ -36,6 +36,21 @@ class ChatTests(unittest.TestCase):
         self.assertFalse(chat.history("ws_2","codex",0,0)["items"])
         self.assertEqual([i["id"] for i in chat.history("ws_1","codex",row,0)["items"]],[follow])
 
+    def test_preferences_belong_to_thread_and_snapshot_to_turn(self):
+        ws,agent="ws_pref","codex"
+        threads.remember_catalog(ws,agent,{"models":[{"id":"sample","efforts":["high"],"isDefault":True}]})
+        one=threads.add(ws,agent,"one")
+        other=threads.add(ws,agent,"other")
+        prefs={"model":"sample","effort":"high","mode":"auto"}
+        with self.assertRaises(ValueError):chat.reserve(ws,agent,"bad","task",one,{**prefs,"mode":"invalid"})
+        row,run=chat.reserve(ws,agent,"once","task",one,prefs)
+        self.assertEqual(chat.reserve(ws,agent,"once","task",one,prefs),(row,None))
+        self.assertEqual(chat.history(ws,agent,0,0,one)["items"][0]["settings"],prefs)
+        self.assertEqual(next(t for t in threads.public(ws,agent) if t["id"]==other)["settings"],{})
+        chat.finish(run,"done","","finished")
+        self.assertIsNotNone(chat.history(ws,agent,0,0,one)["items"][0]["duration_ms"])
+        with self.assertRaises(ValueError):chat.reserve(ws,agent,"wrong","task",one,{**prefs,"effort":"max"})
+
     def test_attribution_and_inline_revision(self):
         row,run=chat.reserve("ws_1","codex","first","task")
         same={"filePath":"/workspace/sample","type":"create","content":"new\n"}

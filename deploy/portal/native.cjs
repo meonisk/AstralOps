@@ -11,6 +11,32 @@ const result = value => process.stdout.write(JSON.stringify(value)+"\n");
 const mcp = {name:"astralops_remote",command:"socat",args:["STDIO","UNIX-CONNECT:/bridge/mcp.sock"],env:[]};
 const hint = "Работай с файлами проекта через инструменты astralops_remote. Для записи файлов используй write, edit или multiedit.";
 const codexConfig = ["-c",'mcp_servers.astralops_remote.command="socat"',"-c",'mcp_servers.astralops_remote.args=["STDIO","UNIX-CONNECT:/bridge/mcp.sock"]'];
+let settings={};
+const effortNames=["none","minimal","low","medium","high","xhigh","max"];
+const codeName=v=>typeof v==="string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/.test(v);
+function modelOption(id,label,efforts=[],isDefault=false,defaultEffort){
+  return codeName(id)?{id,label:String(label||id).slice(0,100),efforts:efforts.filter(x=>effortNames.includes(x)),isDefault,defaultEffort}:null;
+}
+const callNames={commandExecution:"Терминал",fileChange:"Изменение файлов",webSearch:"Поиск в интернете"};
+function codexOperation(item){
+  const name=item.type==="mcpToolCall" && item.server==="astralops_remote" && codeName(item.tool)?"astralops_remote."+item.tool:callNames[item.type];
+  if(!name)return null;
+  let exit=item.exitCode,lines;
+  if(item.type==="mcpToolCall" && item.tool==="bash"){
+    const text=item.result?.content?.find(c=>c.type==="text")?.text;
+    if(typeof text==="string" && text.length<=262144){try{const output=JSON.parse(text);exit=output.exitCode;
+      if(typeof output.stdout==="string")lines=output.stdout?output.stdout.trimEnd().split("\n").length:0;}catch{}}
+  }
+  return {name,state:item.status==="failed" || item.status==="declined" || Number.isInteger(exit) && exit!==0?"failed":item.status==="inProgress"?"running":"done",
+    ...(Number.isInteger(exit)?{exit}:{}),...(Number.isInteger(lines)?{lines}:{}),...(Number.isFinite(item.durationMs)?{ms:item.durationMs}:{})};
+}
+const operations=new Map();
+function record(id,op){
+  if(typeof id!=="string" || !op)return;
+  if(!operations.has(id) && operations.size>=64)operations.delete(operations.keys().next().value);
+  operations.set(id,{...operations.get(id),...op});
+  result({activity:[...operations.values()]});
+}
 let child;
 let diagnostic = "";
 let input;
@@ -21,7 +47,7 @@ function listen(){
     let first=true;
     input.on("line",line=>{
       let msg;try{msg=JSON.parse(line);}catch{return;}
-      if(first){first=false;resolve(msg.prompt);return;}
+      if(first){first=false;settings=msg.settings||{};resolve(msg.prompt);return;}
       const cb=responses.get(msg.ticket);
       if(cb){responses.delete(msg.ticket);cb(msg);}
     });
@@ -135,7 +161,14 @@ async function rpc(args,onUpdate,work) {
 async function codexSession(prompt) {
   let answer="",complete;
   return rpc([...codexConfig,"app-server"],msg=>{
-    if(msg.method==="item/completed" && msg.params.item.type==="agentMessage")answer=msg.params.item.text;
+    if(action==="turn" && (msg.method==="item/started" || msg.method==="item/completed")){
+      const item=msg.params.item;
+      record(item.id,codexOperation(item));
+      if(msg.method==="item/completed" && item.type==="agentMessage"){
+        if(item.phase==="commentary")result({progress:(item.text||"").slice(0,4096)});
+        else answer=item.text;
+      }
+    }
     if(msg.method==="turn/completed")complete?.(msg.params.turn);
   },async(call,send)=>{
     await call("initialize",{clientInfo:{name:"astralops",version:"1"}});send({method:"initialized",params:{}});
@@ -152,31 +185,51 @@ async function codexSession(prompt) {
         for(const t of page.data)if(t.cwd==="/work")threads.push(metadata(t.id,t.name || t.preview));
         cursor=page.nextCursor;
       }while(cursor && threads.length<500);
-      return {threads:threads.filter(Boolean),limited:!!cursor,accountStatus};
+      const models=[];let next=null;
+      try{do{
+        const page=await call("model/list",{limit:100,cursor:next});
+        for(const m of page.data)if(!m.hidden)models.push(modelOption(m.model,m.displayName,(m.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort),!!m.isDefault,m.defaultReasoningEffort));
+        next=page.nextCursor;
+      }while(next && models.length<200);}catch{}
+      return {threads:threads.filter(Boolean),limited:!!cursor,accountStatus,catalog:{models:models.filter(Boolean)}};
     }
     if(action==="turn"){
-      const opts={cwd:"/work",developerInstructions:hint,sandbox:"read-only",approvalPolicy:"on-request"};
+      const opts={cwd:"/work",developerInstructions:hint,sandbox:"read-only",approvalPolicy:"on-request",approvalsReviewer:settings.mode==="auto"?"auto_review":"user",...(settings.model?{model:settings.model}:{})};
       const opened=await call(native?"thread/resume":"thread/start",native?{...opts,threadId:native}:opts);
       const id=opened.thread.id;
       if(!uuid.test(id) || (native && native!==id))throw Error("Invalid CLI session");
-      result({binding:id});
+      result({binding:id,model:opened.model});
       const done=new Promise(resolve=>{complete=resolve;child.once("close",()=>resolve({status:"failed"}));});
-      await call("turn/start",{threadId:id,input:[{type:"text",text:prompt,text_elements:[]}]});
+      await call("turn/start",{threadId:id,...(settings.effort?{effort:settings.effort}:{}),input:[{type:"text",text:prompt,text_elements:[]}]});
       const turn=await done;
       if(turn.status!=="completed" || !answer)throw Error(turn.error?.message || "Turn failed");
-      return {binding:id,answer:answer.slice(0,131072)};
+      return {binding:id,answer:answer.slice(0,131072),durationMs:turn.durationMs};
     }
     const {thread}=await call("thread/read",{threadId:native,includeTurns:true});
     if(thread.id!==native || thread.cwd!=="/work")throw Error("Wrong scope");
     return {turns:thread.turns.flatMap(t=>{
       const user=t.items.filter(i=>i.type==="userMessage").map(i=>textContent(i.content)).join("\n");
-      const answer=t.items.filter(i=>i.type==="agentMessage").map(i=>i.text).join("\n");
-      return user?[{key:t.id,prompt:user,answer}]:[];
+      const answer=t.items.filter(i=>i.type==="agentMessage" && i.phase!=="commentary").map(i=>i.text).join("\n");
+      return user?[{key:t.id,prompt:user,answer,progress:t.items.filter(i=>i.type==="agentMessage" && i.phase==="commentary").at(-1)?.text?.slice(0,4096),activity:t.items.map(codexOperation).filter(Boolean).slice(-64),durationMs:t.durationMs}]:[];
     })};
   });
 }
+async function claudeCatalog(){
+  const p=start(["--print","--verbose","--input-format","stream-json","--output-format","stream-json"]);
+  const lines=readline.createInterface({input:p.stdout});
+  try{
+    p.stdin.write(JSON.stringify({type:"control_request",request_id:"models",request:{subtype:"initialize"}})+"\n");
+    for await(const line of lines){
+      const m=JSON.parse(line);
+      if(m.type==="control_response" && m.response?.request_id==="models"){
+        return {models:(m.response.response?.models||[]).map(o=>modelOption(o.value,o.displayName,o.supportedEffortLevels||[],o.value==="default")).filter(Boolean)};
+      }
+    }
+  }finally{lines.close();p.stdin.end();p.kill();}
+  return {models:[]};
+}
 async function printed(prompt) {
-  const args=["--print","--verbose","--output-format","stream-json","--input-format","stream-json","--permission-prompt-tool","stdio","--permission-mode","default","--disable-slash-commands","--strict-mcp-config","--mcp-config","/bridge/mcp.json",
+  const args=["--print","--verbose","--output-format","stream-json","--input-format","stream-json","--permission-prompt-tool","stdio","--permission-mode",settings.mode||"default",...(settings.model?["--model",settings.model]:[]),...(settings.effort?["--effort",settings.effort]:[]),"--disable-slash-commands","--strict-mcp-config","--mcp-config","/bridge/mcp.json",
      "--append-system-prompt",hint,
      ...(native?["--resume",native]:["--session-id",randomUUID()])];
   const p=start(args);
@@ -186,8 +239,12 @@ async function printed(prompt) {
   send({type:"user",message:{role:"user",content:prompt},parent_tool_use_id:null,session_id:""});
   for await(const line of readline.createInterface({input:p.stdout,crlfDelay:Infinity})){
     let e;try{e=JSON.parse(line);}catch{continue;}
+    for(const block of Array.isArray(e.message?.content)?e.message.content:[]){
+      if(e.type==="assistant" && block.type==="tool_use" && codeName(block.name))record(block.id,{name:block.name,state:"running"});
+      if(e.type==="user" && block.type==="tool_result" && operations.has(block.tool_use_id))record(block.tool_use_id,{state:block.is_error?"failed":"done"});
+    }
     const handle=e.type==="system" && e.subtype==="init"?e.session_id:undefined;
-    if(handle && uuid.test(handle)){id=handle;result({binding:id});}
+    if(handle && uuid.test(handle)){id=handle;result({binding:id,model:e.model});}
     if(e.type==="control_request"){
       const r=e.request;
       let response={behavior:"deny",message:"Оператор отклонил запрос"};
@@ -210,11 +267,30 @@ async function printed(prompt) {
   if(!uuid.test(id)||!answer)throw Error("Missing session or response");
   return {binding:id,answer:answer.slice(0,131072)};
 }
+function acpOptions(session,kind){
+  const cfg=session.configOptions?.find(c=>c.type==="select" && c.category===kind);
+  if(cfg){
+    const choices=(cfg.options||[]).flatMap(o=>o.options||[o]).filter(o=>codeName(o.value));
+    return {key:cfg.id,options:choices.map(o=>({id:o.value,label:o.name||o.value,isDefault:o.value===cfg.currentValue}))};
+  }
+  const legacy=kind==="model"?session.models:kind==="mode"?session.modes:null;
+  const rows=legacy?.availableModels || legacy?.availableModes || [];
+  return {options:rows.map(o=>({id:o.modelId||o.id,label:o.name,isDefault:(o.modelId||o.id)===(legacy.currentModelId||legacy.currentModeId)})).filter(o=>codeName(o.id))};
+}
+function acpCatalog(session){
+  const efforts=acpOptions(session,"thought_level").options.map(o=>o.id).filter(x=>effortNames.includes(x));
+  return {models:acpOptions(session,"model").options.map(o=>modelOption(o.id,o.label,efforts,o.isDefault)),
+    modes:acpOptions(session,"mode").options.filter(o=>!(/danger|bypass|unrestricted|yolo/i.test(o.id+" "+o.label)))};
+}
 async function antigravity(prompt){
   const turns=[];let answer="",replay=true,lastRole="";
   return rpc(["acp"],msg=>{
-    if(msg.method!=="session/update")return;
+    if(action==="list" || msg.method!=="session/update")return;
     const update=msg.params.update, type=update.sessionUpdate, text=update.content?.type==="text"?update.content.text:"";
+    if(!replay && (type==="tool_call" || type==="tool_call_update")){
+      const previous=operations.get(update.toolCallId);
+      if(type==="tool_call" || previous)record(update.toolCallId,{name:codeName(update.kind)?update.kind:previous?.name||"Инструмент",state:update.status==="failed"?"failed":update.status==="completed"?"done":"running"});
+    }
     if(!text)return;
     if(type==="user_message_chunk" && replay){
       if(lastRole!=="user")turns.push({key:String(turns.length),prompt:"",answer:""});
@@ -234,15 +310,27 @@ async function antigravity(prompt){
         for(const t of page.sessions)if(t.cwd==="/work")threads.push(metadata(t.sessionId,t.title));
         cursor=page.nextCursor;
       }while(cursor && threads.length<500);
-      return {threads:threads.filter(Boolean),limited:!!cursor};
+      let catalog;
+      const first=threads.find(Boolean);
+      if(first){try{catalog=acpCatalog(await call("session/load",{cwd:"/work",sessionId:first.id,mcpServers:[mcp]}));}catch{}}
+      return {threads:threads.filter(Boolean),limited:!!cursor,catalog};
     }
     const opts={cwd:"/work",mcpServers:[mcp]};
     let id=native;
-    if(id)await call("session/load",{...opts,sessionId:id});
-    else id=(await call("session/new",opts)).sessionId;
+    let session=id?await call("session/load",{...opts,sessionId:id}):await call("session/new",opts);
+    if(!id)id=session.sessionId;
     if(action==="read")return {turns};
     if(!uuid.test(id))throw Error("Unknown session");
-    result({binding:id});replay=false;
+    result({binding:id,catalog:acpCatalog(session)});
+    for(const [kind,value] of [["model",settings.model],["mode",settings.mode],["thought_level",settings.effort]]){
+      if(!value)continue;
+      const {key,options}=acpOptions(session,kind);
+      if(!options.some(o=>o.id===value))throw Error("Unavailable session setting");
+      if(key){const updated=await call("session/set_config_option",{sessionId:id,configId:key,value});session={...session,...updated};}
+      else if(kind==="model")await call("session/set_model",{sessionId:id,modelId:value});
+      else await call("session/set_mode",{sessionId:id,modeId:value});
+    }
+    replay=false;
     const done=await call("session/prompt",{sessionId:id,prompt:[{type:"text",text:prompt}]});
     if(done.stopReason!=="end_turn" || !answer)throw Error("No final answer");
     return {binding:id,answer:answer.slice(0,131072)};
@@ -256,13 +344,14 @@ async function main(){
   if(client==="codex")return codexSession(prompt);
   if(action==="turn")return printed(prompt);
   if(action==="read")return {turns:await claudeLog(native)};
+  const catalog=await claudeCatalog();
   const dir=path.dirname(claudeFile(""));
-  let names;try{names=fs.readdirSync(dir);}catch(e){if(e.code==="ENOENT")return {threads:[]};throw e;}
+  let names;try{names=fs.readdirSync(dir);}catch(e){if(e.code==="ENOENT")return {threads:[],catalog};throw e;}
   const ids=names.filter(n=>n.endsWith(".jsonl") && uuid.test(n.slice(0,-6))).map(n=>n.slice(0,-6));
   ids.sort((a,b)=>fs.statSync(claudeFile(b)).mtimeMs-fs.statSync(claudeFile(a)).mtimeMs);
   const threads=[];
   for(const id of ids.slice(0,500)){const [first]=await claudeLog(id,true);if(first)threads.push(metadata(id,first.prompt));}
-  return {threads,limited:ids.length>500};
+  return {threads,limited:ids.length>500,catalog};
 }
 main().then(data=>result(data)).catch(e=>{
   const auth=/authentication|unauthorized|401|not logged in|\/login|please sign in|missing bearer|not authenticated|sign in with/i.test(diagnostic+" "+String(e.message));

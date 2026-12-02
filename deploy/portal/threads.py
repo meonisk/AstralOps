@@ -2,6 +2,7 @@
 from contextlib import closing
 import datetime
 import hashlib
+import json
 import re
 import sys
 import time
@@ -10,6 +11,45 @@ import uuid
 import chat
 
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",re.I)
+catalogues={}
+MODES={"codex":[{"id":"auto","label":"Auto · проверка разрешений"}],
+       "claude":[{"id":"manual","label":"Вручную"},{"id":"auto","label":"Auto"},{"id":"acceptEdits","label":"Принимать правки"},{"id":"plan","label":"Планирование"}]}
+EFFORTS=("none","minimal","low","medium","high","xhigh","max")
+OPTION=re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,119}")
+
+def catalog(ws,client):
+    data=catalogues.get((ws,client),{})
+    return {"models":data.get("models",[]),"modes":MODES.get(client,data.get("modes",[]))}
+
+def remember_catalog(ws,client,data):
+    if not isinstance(data,dict):return
+    clean={}
+    for kind in ("models","modes"):
+        rows=[]
+        for item in (data.get(kind) or [])[:200]:
+            if not isinstance(item,dict) or not isinstance(item.get("id"),str) or not OPTION.fullmatch(item["id"]):continue
+            row={"id":item["id"],"label":str(item.get("label") or item["id"])[:100],"isDefault":item.get("isDefault") is True}
+            if kind=="models":row["efforts"]=[e for e in EFFORTS if e in (item.get("efforts") or [])]
+            if item.get("defaultEffort") in EFFORTS:row["defaultEffort"]=item["defaultEffort"]
+            rows.append(row)
+        clean[kind]=rows
+    catalogues[ws,client]=clean
+
+def preferences(ws,client,selected,value):
+    previous=json.loads(selected["settings"])
+    if value is None:return previous
+    if not isinstance(value,dict) or set(value)!={"model","effort","mode"} or not all(isinstance(s,str) and len(s)<=120 for s in value.values()):
+        raise ValueError("Некорректные параметры агента")
+    options=catalog(ws,client)
+    model=next((m for m in options["models"] if (m["id"]==value["model"] if value["model"] else m["isDefault"])),None)
+    if value["model"] and not model and value["model"]!=previous.get("model"):
+        raise ValueError("Модель недоступна. Синхронизируйте список CLI.")
+    if value["effort"] and not (model and value["effort"] in model["efforts"]) and (value["model"],value["effort"])!=(previous.get("model"),previous.get("effort")):
+        raise ValueError("Модель не поддерживает выбранный уровень рассуждения.")
+    if value["mode"] and value["mode"] not in {m["id"] for m in options["modes"]} and value["mode"]!=previous.get("mode"):
+        raise ValueError("Режим недоступен для этого агента.")
+    return value
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -30,6 +70,10 @@ def schema(cx):
         cx.execute("ALTER TABLE turns ADD COLUMN thread TEXT")
         cx.execute("ALTER TABLE turns ADD COLUMN native_key TEXT")
         cx.execute("ALTER TABLE turns ADD COLUMN wire_digest TEXT")
+    for table,cols in (("threads",{"settings":"TEXT NOT NULL DEFAULT '{}'"}),("turns",{"settings":"TEXT NOT NULL DEFAULT '{}'","activity":"TEXT NOT NULL DEFAULT '[]'","duration_ms":"INTEGER","effective_model":"TEXT","progress":"TEXT"})):
+        present={r[1] for r in cx.execute("PRAGMA table_info("+table+")")}
+        for name,definition in cols.items():
+            if name not in present:cx.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
     cx.execute("CREATE UNIQUE INDEX IF NOT EXISTS turn_source ON turns(thread,native_key)")
     cx.execute("CREATE INDEX IF NOT EXISTS thread_history ON turns(thread,id)")
     for ws,client in cx.execute("SELECT DISTINCT workspace,client FROM turns WHERE thread IS NULL").fetchall():
@@ -61,10 +105,10 @@ def add(ws,client,key,title=""):
 
 def public(ws,client):
     with closing(chat.db()) as cx:
-        rows=cx.execute("""SELECT id,title,native IS NOT NULL AS linked,last_used,terminal,live_run IS NOT NULL AS live,
+        rows=cx.execute("""SELECT id,title,settings,native IS NOT NULL AS linked,last_used,terminal,live_run IS NOT NULL AS live,
             EXISTS(SELECT 1 FROM turns WHERE thread=threads.id AND status='running') AS running
             FROM threads WHERE workspace=? AND client=? ORDER BY last_used DESC,id""",(ws,client))
-        return [dict(row) for row in rows]
+        return [{**dict(row),"settings":json.loads(row["settings"])} for row in rows]
 
 
 def discover(ws,client,items):
@@ -79,6 +123,15 @@ def discover(ws,client,items):
                     VALUES(?,?,?,?,?,?)""",(uuid.uuid4().hex,ws,client,item["title"][:100],native,now()))
 
 
+def import_activity(cx,ident,key,item):
+    activity=json.dumps(item["activity"][-64:],ensure_ascii=False) if isinstance(item.get("activity"),list) else None
+    duration=item.get("durationMs") if isinstance(item.get("durationMs"),int) else None
+    progress=item["progress"][:4096] if isinstance(item.get("progress"),str) else None
+    if any(v is not None for v in (activity,duration,progress)):
+        cx.execute("""UPDATE turns SET activity=coalesce(?,activity),duration_ms=coalesce(?,duration_ms),progress=coalesce(?,progress)
+            WHERE thread=? AND native_key=? AND (activity IS NOT coalesce(?,activity) OR duration_ms IS NOT coalesce(?,duration_ms) OR progress IS NOT coalesce(?,progress))""",
+            (activity,duration,progress,ident,key,activity,duration,progress))
+
 def import_turns(ws,client,ident,native,items):
     with closing(chat.db()) as cx,cx:
         cx.execute("BEGIN IMMEDIATE")
@@ -92,6 +145,7 @@ def import_turns(ws,client,ident,native,items):
             if not prompt or not answer: continue
             existing=cx.execute("SELECT id,answer FROM turns WHERE thread=? AND native_key=?",(ident,key)).fetchone()
             if existing:
+                import_activity(cx,ident,key,item)
                 if existing["answer"]!=answer:
                     cx.execute("UPDATE turns SET answer=? WHERE id=?",(answer,existing["id"]))
                     touched=True
@@ -106,6 +160,7 @@ def import_turns(ws,client,ident,native,items):
                 token=uuid.uuid4().hex
                 cx.execute("""INSERT INTO turns(workspace,client,thread,request,run,prompt,answer,status,stamp,native_key)
                   VALUES(?,?,?,?,?,?,?,'done',?,?)""",(ws,client,ident,"cli-"+token,token,prompt,answer,item.get("stamp") or now(),key))
+            import_activity(cx,ident,key,item)
             touched=True
         if touched:cx.execute("UPDATE threads SET last_used=? WHERE id=?",(now(),ident))
 

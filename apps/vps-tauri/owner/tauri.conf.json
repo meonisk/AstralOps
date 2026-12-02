@@ -1,7 +1,7 @@
 {
   "productName": "AstralOps Folder",
   "identifier": "space.astralops.folder",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "build": {
     "frontendDist": "../launch"
   },

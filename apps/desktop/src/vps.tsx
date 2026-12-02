@@ -513,8 +513,8 @@ function Console() {
                       </button>
                     )}
                   </nav>
-                  {pane==="chat" && hosted && <Conversations key={project.id+":"+client} id={project.id} client={client} selectClient={chooseClient}
-                    changed={onTaskFiles} terminal={(thread,turn)=>launch(true,thread,turn)}/>}
+                  {pane==="chat" && hosted && <Conversations key={project.id+":"+client} id={project.id} client={client} selectClient={chooseClient} root={(project as Workspace & {root?:string}).root||"/workspace"}
+                    openFile={path=>{closeMobileSidebar();setFile(path);setFileTab("file");setPane("file");}} changed={onTaskFiles} terminal={(thread,turn)=>launch(true,thread,turn)}/>}
                   {pane === "history" && <ProjectHistory key={project.id} id={project.id} />}
                   {pane === "settings" && (
                     <ProjectTools
