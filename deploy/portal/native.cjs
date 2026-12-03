@@ -214,6 +214,11 @@ async function codexSession(prompt) {
     })};
   });
 }
+function commandNames(items){
+  if(!Array.isArray(items))return [];
+  return [...new Set(items.map(item=>item?.name).filter(name=>
+    typeof name==="string" && /^[a-z0-9][a-z0-9_:-]{0,119}$/i.test(name)))];
+}
 async function claudeCatalog(){
   const p=start(["--print","--verbose","--input-format","stream-json","--output-format","stream-json"]);
   const lines=readline.createInterface({input:p.stdout});
@@ -222,7 +227,7 @@ async function claudeCatalog(){
     for await(const line of lines){
       const m=JSON.parse(line);
       if(m.type==="control_response" && m.response?.request_id==="models"){
-        return {models:(m.response.response?.models||[]).map(o=>modelOption(o.value,o.displayName,o.supportedEffortLevels||[],o.value==="default")).filter(Boolean)};
+        return {commands:commandNames(m.response.response?.commands),models:(m.response.response?.models||[]).map(o=>modelOption(o.value,o.displayName,o.supportedEffortLevels||[],o.value==="default")).filter(Boolean)};
       }
     }
   }finally{lines.close();p.stdin.end();p.kill();}
@@ -283,10 +288,15 @@ function acpCatalog(session){
     modes:acpOptions(session,"mode").options.filter(o=>!(/danger|bypass|unrestricted|yolo/i.test(o.id+" "+o.label)))};
 }
 async function antigravity(prompt){
-  const turns=[];let answer="",replay=true,lastRole="";
+  const turns=[];let answer="",replay=true,lastRole="",commands;
   return rpc(["acp"],msg=>{
-    if(action==="list" || msg.method!=="session/update")return;
+    if(msg.method!=="session/update")return;
     const update=msg.params.update, type=update.sessionUpdate, text=update.content?.type==="text"?update.content.text:"";
+    if(type==="available_commands_update"){
+      commands=commandNames(update.availableCommands);
+      return;
+    }
+    if(action==="list")return;
     if(!replay && (type==="tool_call" || type==="tool_call_update")){
       const previous=operations.get(update.toolCallId);
       if(type==="tool_call" || previous)record(update.toolCallId,{name:codeName(update.kind)?update.kind:previous?.name||"Инструмент",state:update.status==="failed"?"failed":update.status==="completed"?"done":"running"});
@@ -313,7 +323,7 @@ async function antigravity(prompt){
       let catalog;
       const first=threads.find(Boolean);
       if(first){try{catalog=acpCatalog(await call("session/load",{cwd:"/work",sessionId:first.id,mcpServers:[mcp]}));}catch{}}
-      return {threads:threads.filter(Boolean),limited:!!cursor,catalog};
+      return {threads:threads.filter(Boolean),limited:!!cursor,catalog:catalog && {...catalog,commands}};
     }
     const opts={cwd:"/work",mcpServers:[mcp]};
     let id=native;
@@ -321,7 +331,7 @@ async function antigravity(prompt){
     if(!id)id=session.sessionId;
     if(action==="read")return {turns};
     if(!uuid.test(id))throw Error("Unknown session");
-    result({binding:id,catalog:acpCatalog(session)});
+    result({binding:id,catalog:{...acpCatalog(session),commands}});
     for(const [kind,value] of [["model",settings.model],["mode",settings.mode],["thought_level",settings.effort]]){
       if(!value)continue;
       const {key,options}=acpOptions(session,kind);

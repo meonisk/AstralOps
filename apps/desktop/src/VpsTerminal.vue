@@ -13,7 +13,10 @@ const props = defineProps<{
   api: CoreClient;
   workspaceId: string;
   terminalId: string;
+  command?: string;
 }>();
+const emit = defineEmits<{ commandConsumed: [] }>();
+let insertCommand: () => void = () => {};
 const host = ref<HTMLDivElement>();
 const health = ref<TerminalViewerHealth>("connecting");
 const blocked = ref(false);
@@ -59,6 +62,12 @@ onMounted(() => {
       blocked.value = true;
     },
   });
+  insertCommand = () => {
+    if (!props.command || health.value !== "healthy") return;
+    term.focus();
+    term.paste(props.command);
+    if (!blocked.value) emit("commandConsumed");
+  };
   const input = term.onData((data) => controller.input(data));
   const observer = new ResizeObserver(() => {
     fit.fit();
@@ -85,6 +94,13 @@ onBeforeUnmount(() => dispose());
 </script>
 <template>
   <div class="vps-terminal-view">
+    <div v-if="command" class="terminal-command">
+      <span>Когда CLI готов к вводу, вставьте <code>{{ command }}</code> в строку сеанса.</span>
+      <button type="button" :disabled="health !== 'healthy'" @click="insertCommand">
+        {{ command === "/" ? "Показать команды /" : "Вставить команду" }}
+      </button>
+      <button type="button" @click="emit('commandConsumed')">Отмена</button>
+    </div>
     <p
       v-if="health === 'reconnecting' || health === 'degraded' || blocked"
       role="status"
@@ -97,13 +113,15 @@ onBeforeUnmount(() => dispose());
 <style scoped>
 .vps-terminal-view {
   position: relative;
-  height: 100%;
+  display:flex; flex-direction:column; height:100%; min-height:0;
   padding: 8px;
 }
 .vps-terminal-host {
-  height: 100%;
+  flex:1; min-height:0;
   overflow: hidden;
 }
+.terminal-command { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px; background:var(--rail); color:var(--ink); font-size:13px; }
+.terminal-command span { flex:1 1 200px; min-width:0; overflow-wrap:anywhere; }
 p {
   position: absolute;
   inset: 8px 8px auto;

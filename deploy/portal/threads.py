@@ -19,7 +19,7 @@ OPTION=re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,119}")
 
 def catalog(ws,client):
     data=catalogues.get((ws,client),{})
-    return {"models":data.get("models",[]),"modes":MODES.get(client,data.get("modes",[]))}
+    return {"models":data.get("models",[]),"commands":data.get("commands",[]),"modes":MODES.get(client,data.get("modes",[]))}
 
 def remember_catalog(ws,client,data):
     if not isinstance(data,dict):return
@@ -33,6 +33,12 @@ def remember_catalog(ws,client,data):
             if item.get("defaultEffort") in EFFORTS:row["defaultEffort"]=item["defaultEffort"]
             rows.append(row)
         clean[kind]=rows
+    commands=data.get("commands")
+    if isinstance(commands,list):
+        clean["commands"]=list(dict.fromkeys(name for name in commands[:2048]
+            if isinstance(name,str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_:-]{0,119}",name)))
+    else:
+        clean["commands"]=catalogues.get((ws,client),{}).get("commands",[])
     catalogues[ws,client]=clean
 
 def preferences(ws,client,selected,value):

@@ -18,6 +18,7 @@ const props = defineProps<{
   root: string;
   requestedThread?: string;
   selectClient: (c: PrivateCLI) => void;
+  command: (thread: string, linked: boolean, text: string) => Promise<void>;
   terminal: (thread?: string, turn?: number) => Promise<void>;
   changed: (files: ChangedFile[]) => void;
   openFile: (p: string) => void;
@@ -227,28 +228,30 @@ const accountLabel = computed(
           </option>
         </select></label
       >
-      <button @click="create" :disabled="busy">
-        <Plus :size="14" /> Новый чат
-      </button>
-      <button
-        aria-label="Переименовать чат"
-        title="Переименовать чат"
-        :disabled="!current || busy"
-        @click="
-          title = current!.title;
-          renaming = true;
-        "
-      >
-        <Pencil :size="14" />
-      </button>
-      <button
-        aria-label="Синхронизировать с CLI"
-        title="Синхронизировать с CLI"
-        :disabled="syncing"
-        @click="sync"
-      >
-        <RefreshCw :size="14" :class="{ 'sync-spinner': syncing }" />
-      </button>
+      <div class="thread-actions" role="group" aria-label="Действия с перепиской">
+        <button @click="create" :disabled="busy">
+          <Plus :size="14" /> Новый чат
+        </button>
+        <button
+          aria-label="Переименовать чат"
+          title="Переименовать чат"
+          :disabled="!current || busy"
+          @click="
+            title = current!.title;
+            renaming = true;
+          "
+        >
+          <Pencil :size="14" />
+        </button>
+        <button
+          aria-label="Синхронизировать с CLI"
+          title="Синхронизировать с CLI"
+          :disabled="syncing"
+          @click="sync"
+        >
+          <RefreshCw :size="14" :class="{ 'sync-spinner': syncing }" />
+        </button>
+      </div>
       <template v-if="client === 'codex'"
         ><button v-if="account === 'signed_out'" @click="terminal()">
           Войти в Codex для проекта</button
@@ -319,6 +322,9 @@ const accountLabel = computed(
       :root="root"
       :open-file="openFile"
       :in-terminal="!!current.terminal && !current.live"
+      :linked="current.linked"
+      :open-command="(text) => command(current!.id, current!.linked, text)"
+      :open-thread-terminal="() => terminal(current!.id)"
       :open-task="(turn) => terminal(current!.id, turn)"
       :terminal="() => terminal()"
       :changed="changed"

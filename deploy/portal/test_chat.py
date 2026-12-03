@@ -21,6 +21,16 @@ class ChatTests(unittest.TestCase):
             self.addCleanup(p.stop)
         chat.initialize()
 
+    def test_command_catalog_is_scoped_and_survives_partial_updates(self):
+        with patch.object(threads,"catalogues",{}):
+            threads.remember_catalog("ws_a","claude",{"commands":["model","project:check","model","bad\ninput",None]})
+            threads.remember_catalog("ws_a","claude",{"models":[]})
+            self.assertEqual(threads.catalog("ws_a","claude")["commands"],["model","project:check"])
+            self.assertEqual(threads.catalog("ws_b","claude")["commands"],[])
+            self.assertEqual(threads.catalog("ws_a","codex")["commands"],[])
+            threads.remember_catalog("ws_a","claude",{"commands":[]})
+            self.assertEqual(threads.catalog("ws_a","claude")["commands"],[])
+
     def test_retry_busy_recovery_and_context(self):
         row,run=chat.reserve("ws_1","codex","first","task")
         self.assertEqual(chat.reserve("ws_1","codex","first","task"),(row,None))

@@ -11,6 +11,7 @@ type Option = { id: string; label: string; isDefault?: boolean };
 export type AgentCatalog = {
   models: (Option & { efforts: string[] })[];
   modes: Option[];
+  commands?: string[];
 };
 export const defaultPrefs: AgentPrefs = { model: "", mode: "", effort: "" };
 export const emptyCatalog: AgentCatalog = { models: [], modes: [] };

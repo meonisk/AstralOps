@@ -1,6 +1,13 @@
 @import "../../vps-tauri/launch/appearance.css";
 
+/* The shared desktop stylesheet allows a translucent Electron window. The VPS
+   page paints its own canvas, including while the workbench is mounting. */
+html.vps-page, .vps-page body, .vps-page #root { background-color:var(--canvas) !important; }
 .vps-console {
+  --frame:24px;
+  --control:34px;
+  --icon-control:32px;
+  --row-gap:8px;
   min-height: 100dvh;
   padding: 24px clamp(16px, 4vw, 64px);
   background: var(--canvas);
@@ -433,17 +440,17 @@
 @media (max-width: 850px) { .history-grid { grid-template-columns: 1fr; } .history-grid nav { max-height: 160px; } }
 
 .vps-console { max-width: none; padding: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
-.vps-console header { height: 54px; padding: 0 20px; gap: 16px; background: var(--rail); }
+.vps-console header { height: 54px; padding: 0 var(--frame); gap: 16px; background: var(--rail); }
 .vps-console header span { gap: 9px; font-size: 18px; letter-spacing: -.035em; }
 .vps-console header span svg { color: var(--accent); }
 .vps-console header .sidebar-toggle { display: grid; place-items: center; padding: 5px; background: transparent; border: 0; }
 .vps-console header .server-address { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; }
 .vps-console header form { margin: 0; }
-.vps-console header button, .side-heading button { min-height: 30px; padding: 4px 10px; }
+.vps-console header button, .side-heading button { min-height:var(--control); padding:4px 10px; }
 .workbench-grid { grid-template-columns: clamp(216px, 20vw, 290px) minmax(0, 1fr); min-height: calc(100dvh - 54px); }
 .workbench-grid[data-sidebar="false"] { grid-template-columns: minmax(0, 1fr); }
-.project-sidebar { background: var(--rail); padding: 20px 14px; }
-.project-main { padding: clamp(18px, 3vw, 44px); }
+.project-sidebar { background: var(--rail); padding: 16px; }
+.project-main { padding: var(--frame); }
 .project-row-name, .project-sidebar > a, .view-tabs button { display: inline-flex; align-items: center; gap: 8px; }
 .project-sidebar nav button { padding: 8px 10px; }
 .project-sidebar nav small { margin-left: 23px; font-size: 11px; }
@@ -451,6 +458,7 @@
 .project-row-name { font-weight: 600; }
 .side-heading h2, .explorer h2 { font-size: 13px; letter-spacing: .01em; }
 .project-title h1 { font-size: clamp(24px, 2.5vw, 36px); letter-spacing: -.045em; }
+.view-tabs .tab-short { display:none; }
 .view-tabs { gap: 4px; padding-bottom: 0; }
 .view-tabs button { padding: 8px 12px; border-radius: 5px 5px 0 0; }
 .view-tabs button[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 -2px var(--accent); }
@@ -628,13 +636,46 @@
 .console-tabs button[aria-pressed=true] { background: var(--selected); border-color: var(--line-strong); color: var(--accent); }
 .workspace-guide { margin: auto; padding: 0; width: min(510px,95vw); max-height: 85dvh; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--canvas); color: var(--ink); box-shadow: 0 16px 70px #0003; }
 .workspace-guide::backdrop { background: rgb(10 17 30 / 48%); }
-.guide-content { padding: 22px; }
+.guide-content { padding:var(--frame); background:var(--canvas); }
+.guide-content .side-heading { margin-bottom:12px; align-items:center; }
+.guide-content .side-heading button { width:var(--icon-control); min-height:var(--icon-control); padding:0; }
 .guide-content h2 { font-size: 19px; font-weight: 650; }
 .guide-content dt { display: flex; align-items: center; gap: 8px; margin-top: 17px; font-weight: 600; }
 .guide-content dt svg { color: var(--accent); }
 .guide-content dd { margin: 4px 0 0 24px; color: var(--muted); }
+@media (max-width:720px) {
+  .vps-console { --frame:12px; }
+  .vps-console .view-tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; }
+  .view-tabs button { flex:none; white-space:nowrap; }
+  .view-tabs :is(.tab-wide,.tab-extra) { display:none; }
+  .view-tabs .tab-short { display:inline; }
+}
 @media (max-width:620px) {
-  .vps-console header { flex-wrap: wrap; height: auto; min-height: 54px; gap: 4px; padding-block: 6px; }
-  .vps-console header .server-address { order: 4; flex: 0 0 100%; }
-  .vps-console header astral-appearance { margin-left: auto; }
+  .vps-console > header {
+    display:grid; height:auto; grid-template-columns:auto minmax(var(--icon-control),1fr) auto auto auto;
+    grid-template-areas:"brand side tasks guide logout" "host host theme theme theme";
+    align-items:center; gap:4px 6px; padding:6px var(--frame);
+  }
+  .vps-console header .app-wordmark { grid-area:brand; }
+  .vps-console header .sidebar-toggle { grid-area:side; }
+  .vps-console header .tasks-toggle { grid-area:tasks; }
+  .vps-console header .header-icon { grid-area:guide; }
+  .vps-console header form { grid-area:logout; }
+  .vps-console header .server-address { grid-area:host; min-width:0; margin:0; overflow-wrap:anywhere; }
+  .vps-console header astral-appearance { grid-area:theme; justify-self:end; }
+}
+
+.vps-console :is(.project-title,.tools-head,.drop-area,.side-heading,.console-tabs,.console-controls) { gap:var(--row-gap); }
+.vps-console :is(.project-title,.side-heading,.conversation-bar,.view-tabs,.console-tabs,.file-crumbs) svg { flex:none; }
+.project-title > div,.tools-head > div,.drop-area > div { min-width:0; overflow-wrap:anywhere; }
+.project-tools > details,.change-history,.file-inspector,.console-terminal { min-width:0; }
+.workspace-guide { overscroll-behavior:contain; }
+.vps-console :is(.tools-head,.drop-area) { align-items:center; flex-wrap:wrap; }
+.vps-console :is(.project-form,.connect-form) label { gap:4px; min-width:0; }
+.vps-console :is(.project-tools,.connect-form,.change-history) > [role=alert] { padding:8px 12px; background:var(--removed); border-radius:6px; }
+
+.vps-console header .logout-label { font:inherit; letter-spacing:normal; }
+@media (max-width:380px) {
+  .vps-console header .logout-label { display:none; }
+  .vps-console header .logout-btn { width:var(--icon-control); padding:0; }
 }

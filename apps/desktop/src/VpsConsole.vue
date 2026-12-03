@@ -354,7 +354,19 @@ function returnToChat() {
   }
   pane.value = "chat";
 }
-async function launch(resume = false, thread?: string, turn?: number) {
+const commandDraft = ref<{ project: string; term: string; text: string }>();
+async function openCommand(thread: string, linked: boolean, text: string) {
+  const prior = returnTarget.value;
+  if (!linked && prior?.thread === thread && prior.project === project.value?.id &&
+      prior.client === client.value && tabs.value.some(t => t.terminal_id === prior.term)) {
+    commandDraft.value = { project: prior.project, term:prior.term, text };
+    selectedTab.value = prior.term;
+    pane.value = "terminal";
+    return;
+  }
+  await launch(linked, thread, undefined, text);
+}
+async function launch(resume = false, thread?: string, turn?: number, command?: string) {
   const ws = project.value,
     c = client.value;
   if (!ws || busy.value) return;
@@ -390,6 +402,7 @@ async function launch(resume = false, thread?: string, turn?: number) {
         thread,
         client: c,
       };
+    commandDraft.value = command ? { project: ws.id, term: result.terminal_id, text: command } : undefined;
     selectedTab.value = result.terminal_id;
     pane.value = "terminal";
     const snapshot = await api.workbench();
@@ -404,14 +417,20 @@ async function launch(resume = false, thread?: string, turn?: number) {
 }
 async function stop() {
   if (!project.value || !tab.value || busy.value) return;
+  const workspaceId = project.value.id;
+  const closingTab = tab.value;
   busy.value = true;
   error.value = "";
   try {
     await api.terminal.closeWorkspaceTerminal(
-      project.value.id,
-      tab.value.terminal_id,
+      workspaceId,
+      closingTab.terminal_id,
     );
     const snapshot = await api.workbench();
+    if (closingTab.terminal_role === "conversation" && pane.value === "terminal" &&
+        project.value?.id === workspaceId && tab.value?.terminal_id === closingTab.terminal_id) {
+      returnToChat();
+    }
     snapshotVersion++;
     state.value = snapshot;
   } catch (e) {
@@ -476,6 +495,7 @@ function drag(e: PointerEvent) {
       ><astral-appearance />
       <button
         v-if="hosted"
+        class="tasks-toggle"
         aria-label="Задачи VPS"
         title="Открыть задачи всех проектов"
         @click="
@@ -494,8 +514,8 @@ function drag(e: PointerEvent) {
         <CircleHelp :size="17" />
       </button>
       <form v-if="hosted" action="/logout" method="post">
-        <button class="logout-btn" title="Выйти из панели на этом устройстве">
-          <LogOut :size="14" />Выйти
+        <button class="logout-btn" aria-label="Выйти из панели" title="Выйти из панели на этом устройстве">
+          <LogOut :size="14" /><span class="logout-label">Выйти</span>
         </button>
       </form>
     </header>
@@ -767,10 +787,10 @@ function drag(e: PointerEvent) {
             </button>
             <button
               v-if="hosted"
-              :aria-pressed="pane === 'history'"
+              aria-label="Изменения файлов" :aria-pressed="pane === 'history'"
               @click="pane = 'history'"
             >
-              <History :size="15" /> Изменения файлов
+              <History :size="15" /><span>Изменения<span class="tab-extra"> файлов</span></span>
             </button>
             <button
               v-if="file"
@@ -781,10 +801,10 @@ function drag(e: PointerEvent) {
             </button>
             <button
               v-if="hosted"
-              :aria-pressed="pane === 'settings'"
+              aria-label="Файлы и окружение" :aria-pressed="pane === 'settings'"
               @click="pane = 'settings'"
             >
-              <Box :size="15" /> Файлы и окружение
+              <Box :size="15" /><span class="tab-wide">Файлы и окружение</span><span class="tab-short">Окружение</span>
             </button>
           </nav>
           <Conversations
@@ -798,6 +818,7 @@ function drag(e: PointerEvent) {
             :root="root"
             :open-file="openFile"
             :changed="changed"
+            :command="openCommand"
             :terminal="(thread, turn) => launch(true, thread, turn)"
           />
           <ProjectHistory
@@ -884,6 +905,8 @@ function drag(e: PointerEvent) {
               :key="tab.terminal_id"
               :workspace-id="project.id"
               :terminal-id="tab.terminal_id"
+              :command="commandDraft?.project === project.id && commandDraft.term === tab.terminal_id ? commandDraft.text : undefined"
+              @command-consumed="commandDraft = undefined"
               :api="api"
             />
             <p v-else>

@@ -8,7 +8,7 @@ import {
   shallowRef,
   watch,
 } from "vue";
-import { ArrowDown, ArrowUp, MessageSquare } from "@lucide/vue";
+import { ArrowDown, ArrowUp, MessageSquare, TerminalSquare, TextQuote, X } from "@lucide/vue";
 import Button from "primevue/button";
 import type { PrivateCLI } from "@astralops/protocol";
 import { request } from "./vpsRequest";
@@ -20,6 +20,7 @@ import {
   type ChangedFile,
   type Turn,
 } from "./vpsChatTypes";
+import { cliNames, commandDescription, slashInput } from "./vpsCliCommands";
 import AgentSettings from "./VpsAgentSettings.vue";
 import Exchange from "./VpsChatExchange.vue";
 
@@ -35,6 +36,9 @@ const props = defineProps<{
   saved: (prefs: AgentPrefs) => void;
   terminal: () => void;
   openTask: (turn: number) => void;
+  openThreadTerminal: () => void;
+  linked: boolean;
+  openCommand: (text: string) => Promise<void>;
   changed: (files: ChangedFile[]) => void;
   openFile: (path: string) => void;
 }>();
@@ -59,14 +63,6 @@ const commands = [
       "Проверь изменения проекта. Укажи возможные ошибки и предложи проверки.",
   },
 ];
-function matchCommand(text: string) {
-  const match = /^(\/[a-z]*)(?:\s([\s\S]*))?$/i.exec(text);
-  if (!match) return null;
-  const prefix = match[1].toLowerCase();
-  if (match[2] !== undefined && !commands.some((c) => c.id === prefix))
-    return null;
-  return { prefix, context: match[2] || "" };
-}
 // The parent keys this component by workspace, agent and thread.
 const base = `/manage/${props.id}/chat/${props.client}/${props.thread}`;
 const draftKey = [
@@ -100,13 +96,47 @@ watch(
 );
 const editor = ref<HTMLTextAreaElement>(),
   scroll = ref<HTMLDivElement>();
+const composer = ref<HTMLFormElement>();
+const settingsOpen = ref(false);
 const showCommands = ref(false),
   commandIndex = ref(0);
-const match = computed(() => matchCommand(draft.value.text));
-const choices = computed(() =>
-  commands.filter((c) => !match.value || c.id.startsWith(match.value.prefix)),
-);
-const menu = computed(() => showCommands.value && choices.value.length > 0);
+const browsingCli = ref(false);
+const filter = ref("");
+const searchBox = ref<HTMLInputElement>();
+const openingCommand = ref(false);
+const slash = computed(() => slashInput(draft.value.text));
+const cliOptions = computed(() => {
+  const prefix = filter.value.replace(/^\//, "").trim().toLowerCase();
+  const available = new Set([...(props.catalog.commands || []), ...cliNames(props.client)]);
+  const names = [...available].filter(n => n.toLowerCase().includes(prefix) ||
+    (!!prefix && commandDescription(props.client, "/" + n).toLowerCase().includes(prefix))).sort();
+  const exact = names.indexOf(prefix);
+  if (exact > 0) {
+    names.splice(exact, 1);
+    names.unshift(prefix);
+  }
+  const options = names.map(n => "/" + n);
+  if (prefix && /^[a-z0-9_:-]+$/.test(prefix) && !names.length) options.push("/" + prefix);
+  if (!prefix) options.unshift("/");
+  return options;
+});
+const choices = computed(() => browsingCli.value ? cliOptions.value : commands.map(c => c.id));
+const menu = computed(() => showCommands.value);
+const selectedChoice = computed(() => choices.value[commandIndex.value]);
+const optionsList = ref<HTMLDivElement>();
+function describe(id: string) {
+  return browsingCli.value ? commandDescription(props.client, id) : commands.find(c => c.id === id)?.prompt || "";
+}
+function revealChoice(index: number) {
+  commandIndex.value = index;
+  const list = optionsList.value;
+  const row = list?.children[index] as HTMLElement | undefined;
+  if (!list || !row) return;
+  const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  if (offset < 0) list.scrollTop += offset;
+  else if (offset + row.offsetHeight > list.clientHeight) list.scrollTop += offset + row.offsetHeight - list.clientHeight;
+}
+watch(choices, () => { revealChoice(0); }, {flush: "post"});
 const saving = ref(false),
   editedPrefs = ref<AgentPrefs>();
 const prefs = computed(
@@ -135,14 +165,38 @@ let pendingRead: number | undefined;
 let lastSnapshot = "";
 let pollDelay = 1200;
 
+const canSend = computed(() => ready.value && !saving.value && !sending.value &&
+  !props.inTerminal && !running.value && !!draft.value.text.trim());
+
+function dismissPanels(event: PointerEvent) {
+  if (composer.value && !composer.value.contains(event.target as Node)) {
+    settingsOpen.value = false;
+    showCommands.value = false;
+  }
+}
+function toggleSettings() {
+  settingsOpen.value = !settingsOpen.value;
+  showCommands.value = false;
+}
+function escapePanel(event: Event) {
+  if (!settingsOpen.value && !menu.value) return;
+  event.preventDefault();
+  if (settingsOpen.value) composer.value?.querySelector<HTMLButtonElement>(".settings-toggle")?.focus();
+  else editor.value?.focus();
+  settingsOpen.value = false;
+  showCommands.value = false;
+}
 function fill(event: Event) {
   const text = (event.target as HTMLTextAreaElement).value;
   draft.value = newDraft(text);
-  showCommands.value = !!matchCommand(text);
+  settingsOpen.value = false;
+  browsingCli.value = !!slash.value;
+  showCommands.value = browsingCli.value;
+  filter.value = slash.value?.[1] || "";
   commandIndex.value = 0;
 }
 function insertCommand(command: (typeof commands)[number]) {
-  const context = match.value ? match.value.context : draft.value.text;
+  const context = draft.value.text;
   const text = command.prompt + "\n\n" + context;
   if (text.length > 8000) {
     sendError.value =
@@ -156,38 +210,65 @@ function insertCommand(command: (typeof commands)[number]) {
 }
 function onKey(event: KeyboardEvent) {
   if (event.isComposing) return;
-  if (menu.value && event.key === "Escape") {
-    event.preventDefault();
-    showCommands.value = false;
-    return;
+  if (menu.value && choices.value.length) {
+    const last = choices.value.length - 1;
+    const step = Math.max(1, Math.floor((optionsList.value?.clientHeight || 180) /
+      (optionsList.value?.firstElementChild?.getBoundingClientRect().height || 36)));
+    let index = commandIndex.value;
+    switch (event.key) {
+      case "ArrowDown": index = (index + 1) % (last + 1); break;
+      case "ArrowUp": index = (index + last) % (last + 1); break;
+      case "PageDown": index = Math.min(last, index + step); break;
+      case "PageUp": index = Math.max(0, index - step); break;
+      default: index = -1;
+    }
+    if (index >= 0) {
+      event.preventDefault();
+      revealChoice(index);
+      if (optionsList.value?.contains(event.target as Node))
+        (optionsList.value.children[index] as HTMLElement)?.focus({ preventScroll:true });
+      return;
+    }
   }
-  if (menu.value && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-    event.preventDefault();
-    commandIndex.value =
-      (commandIndex.value +
-        (event.key === "ArrowDown" ? 1 : -1) +
-        choices.value.length) %
-      choices.value.length;
-    return;
-  }
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.target instanceof HTMLButtonElement) return;
+  if (event.key === "Enter" && !event.shiftKey && (menu.value || canSend.value)) {
     event.preventDefault();
     sendOrInsert();
   }
 }
+async function selectChoice(id: string) {
+  if (!browsingCli.value) {
+    const template = commands.find(c => c.id === id);
+    if (template) insertCommand(template);
+    return;
+  }
+  if (running.value || sending.value || openingCommand.value) return;
+  const args = slash.value?.[2];
+  const text = args && id === "/" + slash.value?.[1] ? id + " " + args : id;
+  openingCommand.value = true;
+  try {
+    await props.openCommand(text);
+  } finally {
+    openingCommand.value = false;
+  }
+}
 function sendOrInsert() {
-  if (menu.value)
-    insertCommand(choices.value[commandIndex.value] || choices.value[0]);
-  else void submit();
+  if (menu.value) {
+    if (selectedChoice.value) void selectChoice(selectedChoice.value);
+  } else if (slash.value) {
+    showCommands.value = browsingCli.value = true;
+    filter.value = slash.value[1];
+    commandIndex.value = 0;
+  } else void submit();
 }
-function toggleMenu() {
-  showCommands.value = !menu.value;
+function toggleMenu(cli: boolean) {
+  const close = menu.value && browsingCli.value === cli;
+  settingsOpen.value = false;
+  browsingCli.value = cli;
+  showCommands.value = !close;
   commandIndex.value = 0;
-  editor.value?.focus();
-}
-function closeMenu() {
-  showCommands.value = false;
-  editor.value?.focus();
+  filter.value = slash.value?.[1] || "";
+  nextTick(() => (cli && !close ? searchBox.value : editor.value)?.focus());
 }
 function jumpQuestion() {
   const card = scroll.value?.querySelector<HTMLElement>(".task-request");
@@ -259,6 +340,7 @@ function refresh() {
   void read();
 }
 onMounted(() => {
+  document.addEventListener("pointerdown", dismissPanels);
   contentObserver = new ResizeObserver(() => {
     if (atBottom.value) goToLatest();
   });
@@ -268,6 +350,7 @@ onMounted(() => {
 });
 watch(() => props.revision, refresh);
 onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", dismissPanels);
   contentObserver?.disconnect();
   alive = false;
   generation++;
@@ -318,15 +401,7 @@ async function savePrefs(next: AgentPrefs) {
   }
 }
 async function submit() {
-  if (
-    !ready.value ||
-    saving.value ||
-    props.inTerminal ||
-    sending.value ||
-    running.value ||
-    !draft.value.text.trim()
-  )
-    return;
+  if (!canSend.value) return;
   sending.value = true;
   sendError.value = "";
   try {
@@ -406,19 +481,26 @@ async function submit() {
         <ArrowDown :size="14" /> К последнему сообщению
       </button>
     </div>
-    <form class="chat-composer" @submit.prevent="sendOrInsert">
+    <form ref="composer" class="chat-composer" aria-label="Сообщение агенту"
+      @submit.prevent="sendOrInsert" @keydown.esc="escapePanel">
       <p v-if="readError || sendError" role="alert">
         {{ sendError || readError }}
         <button v-if="readError && !sendError" type="button" @click="refresh">
           Обновить переписку
         </button>
       </p>
+      <div v-if="inTerminal || running" id="composer-state" class="composer-state" role="status">
+        <TerminalSquare v-if="inTerminal" :size="16" /><MessageSquare v-else :size="16" />
+        <div><strong>{{ inTerminal ? "Переписка открыта в терминале" : awaiting ? "Агент ждёт ответа" : name + " выполняет задачу" }}</strong>
+          <p>{{ inTerminal ? "Чтобы отправить черновик, завершите сеанс в терминале." : awaiting ? "Ответьте на вопрос, чтобы агент продолжил работу." : "Следующее сообщение можно подготовить здесь." }}</p>
+        </div>
+      </div>
       <textarea
         ref="editor"
-        :aria-describedby="menu ? 'command-hint' : undefined"
+        :aria-describedby="[inTerminal || running ? 'composer-state' : '', menu ? 'command-hint' : ''].filter(Boolean).join(' ') || undefined"
         aria-label="Задача агенту"
         :placeholder="
-          running
+          running || inTerminal
             ? 'Черновик следующего сообщения…'
             : 'Напишите задачу для ' + name + '…'
         "
@@ -431,24 +513,28 @@ async function submit() {
       ></textarea>
       <div
         v-if="menu"
-        class="command-list"
-        aria-label="Шаблоны задач"
-        @keydown.esc="closeMenu"
-      >
-        <small id="command-hint" aria-live="polite"
-          >{{ choices[commandIndex]?.label }} · ↑ ↓ выбрать · Enter вставить ·
-          Esc закрыть</small
-        >
-        <button
-          v-for="(c, i) in choices"
-          :key="c.id"
-          type="button"
-          :data-selected="i === commandIndex"
-          @click="insertCommand(c)"
-        >
-          <code>{{ c.id }}</code
-          >{{ c.label }}
-        </button>
+        id="composer-templates"
+        class="command-list composer-panel"
+        :aria-label="browsingCli ? 'Команды ' + name : 'Шаблоны задач'">
+        <div class="palette-head">
+          <strong>{{ browsingCli ? "Команды " + name : "Шаблоны задач" }}</strong>
+          <span v-if="choices.length">{{ commandIndex + 1 }} / {{ choices.length }}</span>
+          <button type="button" class="palette-close" aria-label="Закрыть список" @click="escapePanel"><X :size="15" /></button>
+        </div>
+        <input v-if="browsingCli" ref="searchBox" v-model="filter" type="search" aria-label="Найти команду CLI"
+          placeholder="Название или действие…" aria-controls="command-options" @keydown="onKey" />
+        <div ref="optionsList" id="command-options" class="command-options" @keydown="onKey">
+          <button v-for="(id, i) in choices" :key="id" type="button" :data-selected="i === commandIndex"
+            :title="describe(id)" @pointermove="commandIndex = i" @focus="commandIndex = i"
+            :disabled="browsingCli && (running || sending || openingCommand)" @click="selectChoice(id)">
+            <code>{{ id }}</code><span>{{ browsingCli ? describe(id) : commands[i]?.label }}</span>
+          </button>
+          <small v-if="!choices.length">Команды не найдены.</small>
+        </div>
+        <div class="palette-detail" id="command-hint" aria-live="polite">
+          <template v-if="selectedChoice"><strong>{{ selectedChoice }}</strong> {{ describe(selectedChoice) }}</template>
+          <small v-if="browsingCli && (running || !linked)">{{ running ? "Дождитесь завершения текущей задачи." : "Команда откроется в новом терминале проекта." }}</small>
+        </div>
       </div>
       <div v-if="saving || sending" role="status" class="operation-progress">
         <span>{{
@@ -458,63 +544,31 @@ async function submit() {
           :aria-label="saving ? 'Сохранение настроек' : 'Отправка задачи'"
         />
       </div>
-      <AgentSettings
-        :client="client"
-        :value="prefs"
-        :catalog="catalog"
-        :disabled="saving || sending || running"
-        @change="savePrefs"
-      />
       <div class="composer-bar">
-        <Button
-          type="button"
-          size="small"
-          severity="secondary"
-          class="command-toggle"
-          :aria-expanded="menu"
-          title="Вставить шаблон задачи"
-          :disabled="sending"
-          @click="toggleMenu"
-          >/ Команды</Button
-        >
-        <button
-          v-if="awaiting"
-          type="button"
-          class="jump-question"
-          @click="jumpQuestion"
-        >
-          К вопросу агента ↑
+        <AgentSettings
+          :client="client" :value="prefs" :catalog="catalog" :open="settingsOpen"
+          :disabled="saving || sending || running"
+          @toggle="toggleSettings" @change="savePrefs"
+        />
+        <button type="button" class="composer-tool" aria-controls="composer-templates" :aria-expanded="menu && browsingCli"
+          :disabled="sending" @click="toggleMenu(true)"><TerminalSquare :size="16" /> Команды</button>
+        <button type="button" class="composer-tool command-toggle" aria-controls="composer-templates"
+          :aria-expanded="menu && !browsingCli" title="Шаблоны задач" :disabled="sending" @click="toggleMenu(false)">
+          <TextQuote :size="16" /> Шаблоны
         </button>
-        <span v-else-if="inTerminal || running">{{
-          inTerminal
-            ? "Завершите связанный терминал, чтобы писать в чате"
-            : running
-              ? "Агент работает · можно писать черновик"
-              : name
-        }}</span>
-        <small v-if="draft.text.length >= 7200" class="draft-count"
-          >{{ draft.text.length }} / 8000</small
-        >
-        <small
-          v-else
-          title="Enter отправляет сообщение, Shift+Enter добавляет строку"
-          >Shift+Enter · новая строка</small
-        >
-        <Button
-          type="submit"
-          size="small"
-          class="chat-send"
-          :aria-label="menu ? 'Вставить шаблон' : 'Отправить задачу'"
-          :title="menu ? 'Вставить шаблон · Enter' : 'Отправить задачу · Enter'"
-          :disabled="
-            sending ||
-            (!menu &&
-              (!ready || saving || inTerminal || running || !draft.text.trim()))
-          "
-          ><ArrowUp :size="16" /><span>{{
-            menu ? "Вставить" : sending ? "Отправляем…" : "Отправить"
-          }}</span></Button
-        >
+        <div class="composer-submit">
+          <small v-if="draft.text.length >= 7200" class="draft-count">{{ draft.text.length }} / 8000</small>
+          <button v-if="inTerminal && !menu" type="button" class="composer-action" @click="openThreadTerminal">
+            <TerminalSquare :size="16" /> Открыть терминал
+          </button>
+          <button v-else-if="awaiting && !menu" type="button" class="composer-action" @click="jumpQuestion">
+            <ArrowUp :size="16" /> К вопросу
+          </button>
+          <button v-else type="submit" class="composer-action" :aria-label="menu ? (browsingCli ? 'Открыть команду в CLI' : 'Вставить шаблон') : 'Отправить'" :disabled="sending || (menu ? !selectedChoice || (browsingCli && (running || openingCommand)) : !canSend)"
+            :title="menu ? (browsingCli ? 'Открыть команду в CLI' : 'Вставить шаблон · Enter') : 'Enter — отправить, Shift+Enter — новая строка'">
+            <ArrowUp :size="16" /><span>{{ menu ? (browsingCli ? "В CLI" : "Вставить") : sending ? "Отправляем…" : "Отправить" }}</span>
+          </button>
+        </div>
       </div>
     </form>
   </section>
